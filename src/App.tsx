@@ -363,13 +363,31 @@ export default function App() {
         const mapped = MENU_ACTION_MAP[action] ?? action;
         runActionRef.current(mapped);
       });
+      await register("mini:recording-stopped", (summary) => {
+        setRecordOverlay(null);
+        activeRecordingRef.current = false;
+        setIsRecordingActive(false);
+        openDetail(summary.id, "minutes");
+        toast(
+          bootstrapRef.current?.agentConfigured
+            ? "录音已保存，正在本地转写并整理纪要…"
+            : "录音已保存，正在本地转写…",
+          "info",
+        );
+      });
+      await register("mini:recording-failed", (message) => {
+        setRecordOverlay(null);
+        activeRecordingRef.current = false;
+        setIsRecordingActive(false);
+        toast(message, "error");
+      });
     };
     void subscribeAll();
     return () => {
       cancelled = true;
       disposers.forEach((dispose) => dispose());
     };
-  }, [toast]);
+  }, [openDetail, toast]);
 
   // In-app shortcuts for browser demo (Tauri handles them via native menu accelerators).
   useEffect(() => {

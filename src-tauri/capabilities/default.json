@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-capability",
-  "description": "Capabilities for the Sonora main window",
-  "windows": ["main"],
+  "description": "Capabilities for the Sonora main window and floating recorder status window",
+  "windows": ["main", "recorder-mini"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

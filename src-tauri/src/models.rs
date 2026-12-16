@@ -245,6 +245,14 @@ pub struct RecordingStartInfo {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MiniRecorderSnapshot {
+    pub active: bool,
+    pub info: Option<RecordingStartInfo>,
+    pub paused: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RecordingDetail {
     pub summary: RecordingSummary,
     pub transcript: Option<Transcript>,

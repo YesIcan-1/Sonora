@@ -7,15 +7,21 @@
 # proc-macro dylibs ("mis-aligned LINKEDIT string pool"), so derive macros fail to load.
 # Cargo's own default deployment target on this toolchain is already 14.2, and compiling
 # with `cargo build --release --bins --features tauri/custom-protocol` directly works.
-# This script builds that way and assembles the .app / .dmg / .zip with the same layout
-# the Tauri bundler would produce.
+#
+# Only one installer is published: Release/Sonora-<version>-macOS-arm64.dmg.
+# The .app bundle is assembled in a temporary directory, signed, verified, packed into the
+# DMG and then removed, so Release/ never accumulates duplicate installers.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 VERSION="0.1.0"
-APP="Release/Sonora.app"
-DMG="Release/Sonora-${VERSION}-macOS-arm64.dmg"
-ZIP="Release/Sonora-${VERSION}-macOS-arm64.zip"
+DMG_NAME="Sonora-${VERSION}-macOS-arm64.dmg"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+APP="$WORK/Sonora.app"
+DMG_ROOT="$WORK/dmg"
+mkdir -p "$DMG_ROOT"
 
 echo "▸ Building frontend…"
 pnpm build
@@ -23,8 +29,7 @@ pnpm build
 echo "▸ Building release binary…"
 (cd src-tauri && env -u MACOSX_DEPLOYMENT_TARGET -u RUSTFLAGS cargo build --release --bins --features tauri/custom-protocol)
 
-echo "▸ Assembling ${APP}…"
-rm -rf "$APP"
+echo "▸ Assembling Sonora.app…"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp src-tauri/target/release/sonora "$APP/Contents/MacOS/sonora"
 chmod +x "$APP/Contents/MacOS/sonora"
@@ -63,16 +68,16 @@ echo "▸ Signing (ad-hoc)…"
 codesign --force --deep --sign - --entitlements src-tauri/entitlements.plist "$APP"
 codesign --verify --deep --strict "$APP"
 
-echo "▸ Packaging DMG + ZIP…"
-rm -f "$DMG" "$ZIP" Release/SHA256SUMS.txt
-STAGE="$(mktemp -d)/Sonora"
-mkdir -p "$STAGE"
-cp -R "$APP" "$STAGE/Sonora.app"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "Sonora" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-rm -rf "$(dirname "$STAGE")"
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-( cd Release && shasum -a 256 "$(basename "$ZIP")" "$(basename "$DMG")" > SHA256SUMS.txt )
+echo "▸ Packaging DMG…"
+cp -R "$APP" "$DMG_ROOT/Sonora.app"
+ln -s /Applications "$DMG_ROOT/Applications"
+hdiutil create -volname "Sonora" -srcfolder "$DMG_ROOT" -ov -format UDZO "$WORK/$DMG_NAME" >/dev/null
+
+# Publish exactly one installer: clear old artifacts only after the new DMG is ready.
+rm -rf Release
+mkdir -p Release
+mv "$WORK/$DMG_NAME" "Release/$DMG_NAME"
 
 echo "▸ Done:"
 ls -lh Release/
+shasum -a 256 "Release/$DMG_NAME"

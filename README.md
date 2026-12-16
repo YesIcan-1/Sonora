@@ -31,8 +31,11 @@
   - 统一 JSON 约束 + 长文分块 map-reduce + 非法 JSON 修复重试 + 原始内容降级兜底；四种风格：会议纪要 / 课堂笔记 / 访谈整理 / 灵感速记。
 - **交互式纪要报告**：要点、已定事项、可勾选的下一步（负责人 / 期限）、带时间戳的议题脉络与原声摘录；点击时间戳直接跳转播放。可一键导出**独立 HTML 网页**（支持交互勾选、主题分布条形图、浅/深色、打印/PDF、零外部依赖）或 **Markdown**。
 - **转写稿**：时间戳分段、段落搜索高亮、逐段编辑与人工校对标记、随播放高亮定位、一键复制。
+- **悬浮录音状态窗**：录制中把主窗口最小化（或关闭到菜单栏）后，屏幕右上角显示胶囊状悬浮窗，实时呈现计时、录音来源、声纹电平与暂停 / 继续、完成、返回主窗口按钮；返回主窗口或结束录音后自动关闭，释放 WebView 资源。
 - **快捷键与系统集成**：原生 macOS 菜单、全局快捷键、应用内快捷键**全部可自定义**（含冲突与系统保留键校验、录制时临时暂停全局快捷键）；关闭窗口保留在菜单栏，托盘常驻；浅/深色跟随系统，适配「减弱动态效果 / 降低透明度 / 提高对比度」。
 - **安全**：API Key 优先存系统钥匙串，失败回退到 0600 权限文件，前端永不显示明文；导出文件与日志不包含 Key。
+
+![悬浮录音状态窗（最小化时）](docs/screenshots/recorder-mini.png)
 
 ![深色模式](docs/screenshots/detail-dark.png)
 
@@ -40,14 +43,13 @@
 
 ## 下载与安装
 
-已构建好的 Apple Silicon（arm64）版本位于 `Release/`：
+已构建好的 Apple Silicon（arm64）版本位于 `Release/`，本地只保留一个最新安装包：
 
 | 文件 | 说明 |
 | --- | --- |
-| `Release/Sonora.app` | 可直接运行的 macOS 应用（macOS 14.2+） |
-| `Release/Sonora-0.1.0-macOS-arm64.zip` | 应用压缩包（约 6.3 MB） |
-| `Release/Sonora-0.1.0-macOS-arm64.dmg` | 磁盘映像，含 Applications 快捷方式（约 7.1 MB） |
-| `Release/SHA256SUMS.txt` | 校验和 |
+| `Release/Sonora-0.1.0-macOS-arm64.dmg` | 磁盘映像（macOS 14.2+），内含 `Sonora.app` 与 Applications 快捷方式（约 7 MB） |
+
+打开 DMG 后把 `Sonora.app` 拖入「应用程序」即可安装使用。旧版本的 `.app` 目录、`.zip` 与重复安装包已清理。
 
 > 当前构建为**本地 ad-hoc 签名，未经 Apple 公证**。拷贝到其他 Mac 首次打开时，可能需要在 Finder 中右键 →「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Sonora.app`。
 
@@ -96,27 +98,29 @@ pnpm install
 pnpm dev                      # 浏览器演示模式（内置示例数据 + Demo 适配器，不写入本地数据）
 pnpm tauri dev                # 真实 Tauri 开发运行
 pnpm build                    # TypeScript 类型检查 + 前端构建
-pnpm test                     # Rust 单元测试（41 个；另有 2 个手动集成测试）
-pnpm qa                       # 浏览器端 Playwright 走查（先启动 pnpm dev；84 项断言 + 截图）
+pnpm test                     # Rust 单元测试（43 个；另有 2 个手动集成测试）
+pnpm qa                       # 浏览器端 Playwright 走查（先启动 pnpm dev；94 项断言 + 截图）
 pnpm selftest                 # 真实 Tauri 应用 IPC 端到端自测（需要 ggml-tiny.bin，见下）
-./scripts/package-release.sh  # 生成 Release/Sonora.app + zip + dmg + SHA256SUMS
+./scripts/package-release.sh  # 生成唯一安装包 Release/Sonora-0.1.0-macOS-arm64.dmg
 ```
 
 ### 关于构建的两个注意点
 
-1. **`pnpm tauri build` 在本机当前工具链上的问题**：Rust 1.96 + Xcode 27 + macOS 27 下，Tauri CLI 会为整个构建强制注入 `MACOSX_DEPLOYMENT_TARGET=14.2`；这会让 release 模式的 proc-macro dylib 生成错误的 LINKEDIT string pool（`mis-aligned LINKEDIT string pool`），导致所有 derive 宏加载失败。`scripts/package-release.sh` 的解决方式是直接执行 `cargo build --release --bins --features tauri/custom-protocol`（Cargo 在该工具链上的默认 deployment target 本身已是 14.2，`otool -l` 可验证 `minos 14.2`），随后按 Tauri 相同的布局组装 `.app` 并 ad-hoc 签名、打包 DMG/ZIP。Debug 构建与 `pnpm tauri dev` 不受影响。
-2. **`pnpm selftest` 需要本地有 `ggml-tiny.bin`**：会优先使用数据目录 `models/ggml-tiny.bin`，也可通过 `SONORA_TEST_MODEL=/path/to/ggml-tiny.bin` 指定。脚本会临时用测试前端重建 debug 应用、备份并恢复你的应用数据目录；测试结束后还原。模型下载地址：`https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin`。
+1. **`pnpm tauri build` 在本机当前工具链上的问题**：Rust 1.96 + Xcode 27 + macOS 27 下，Tauri CLI 会为整个构建强制注入 `MACOSX_DEPLOYMENT_TARGET=14.2`；这会让 release 模式的 proc-macro dylib 生成错误的 LINKEDIT string pool（`mis-aligned LINKEDIT string pool`），导致所有 derive 宏加载失败。`scripts/package-release.sh` 的解决方式是直接执行 `cargo build --release --bins --features tauri/custom-protocol`（Cargo 在该工具链上的默认 deployment target 本身已是 14.2，`otool -l` 可验证 `minos 14.2`），随后在临时目录按 Tauri 布局组装 `.app`、ad-hoc 签名、校验、打包成唯一 DMG 并清理旧安装包；临时 `.app` 不留在 `Release/`。Debug 构建与 `pnpm tauri dev` 不受影响。
+2. **`pnpm selftest` 需要本地有 `ggml-tiny.bin`**：会优先使用数据目录 `models/ggml-tiny.bin`，也可通过 `SONORA_TEST_MODEL=/path/to/ggml-tiny.bin` 指定。脚本会临时用测试前端重建 debug 应用，备份并恢复你的应用数据（`library`、`settings.json`、`secrets.json` 与 `models/` 目录），并使用独立的 `com.sonora.selftest` 钥匙串命名空间，不会触碰真实密钥；测试结束后还原。模型下载地址：`https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin`。
 
 ## 工程结构
 
 ```
 Sonora/
 ├─ src/                     React 19 + TypeScript + Vite 前端（纯 CSS 语义 token）
+│  ├─ MiniRecorder.tsx      最小化时屏幕右上角的悬浮录音状态胶囊（独立 mini.html 入口）
 │  ├─ components/           Sidebar、Wave（实时声纹 Canvas / 波形进度条）、Menu、Modal、ShortcutRecorder 等
 │  ├─ views/                HomeView、RecordOverlay、DetailView、SettingsView、detail/*
 │  ├─ lib/                  bridge（Tauri IPC ↔ Demo 适配器）、demo、shortcuts、format、types
 │  ├─ hooks/                useAudioPlayer
-│  └─ styles/               tokens / base / shell / components / home / record / detail / settings
+│  └─ styles/               tokens / base / shell / components / home / record / detail / settings / mini
+├─ mini.html                悬浮录音状态窗的独立轻量入口
 ├─ src-tauri/               Rust 后端（Tauri 2）
 │  ├─ src/
 │  │  ├─ capture.rs         Core Audio / ScreenCaptureKit 采集、混音、电平、实时预览
@@ -124,13 +128,14 @@ Sonora/
 │  │  ├─ agent.rs           14 个平台预设 + Anthropic / Gemini / OpenAI 兼容 / CLI 客户端
 │  │  ├─ minutes.rs         模板、分块、JSON 约束、容错解析与回退、Markdown
 │  │  ├─ jobs.rs            串行处理管线、事件推送、失败恢复
+│  │  ├─ mini.rs            悬浮录音状态窗的按需创建、右上角定位与自动销毁监控
 │  │  ├─ export.rs          独立 HTML 纪要网页（内联 CSS/JS，零外部依赖）
 │  │  ├─ model_manager.rs   模型下载/取消/删除
 │  │  ├─ shortcuts.rs       全局快捷键注册回滚、录制暂停
 │  │  ├─ menu.rs            原生菜单、托盘、窗口显示/隐藏
 │  │  ├─ store.rs / settings.rs / secrets.rs / state.rs
 │  │  └─ commands.rs        Tauri 命令入口
-│  ├─ capabilities/         Tauri 权限（dialog、clipboard、window dragging）
+│  ├─ capabilities/         Tauri 权限（dialog、clipboard、window dragging，含 recorder-mini 窗口）
 │  ├─ Info.plist            麦克风 / 音频采集 / 屏幕录制用途说明
 │  └─ icons/                应用图标与托盘模板图标
 ├─ scripts/
@@ -145,18 +150,19 @@ Sonora/
 
 详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。摘要：
 
-- Rust：41 个单元测试通过，`cargo clippy --all-targets -- -D warnings` 通过。
+- Rust：43 个单元测试通过，`cargo clippy --all-targets -- -D warnings` 通过。
 - 真实 Tauri 应用 IPC 自测：bootstrap、设置保存、Agent 测试连接 / 模型列表、音频导入 → 本地 Whisper → JSON 纪要 → 勾选行动项 → 导出 HTML/Markdown → 重命名 → 换风格重生成 → 校对转写 → 快捷键注册/冲突 → 模型取消下载 → 删除 → 事件与 asset 音频流全部通过（对照本地 mock Agent）。
 - 真实 Release 应用：启动、系统声音录制 76 秒（实时预览 → 最终转写 → 命令行 Agent 纪要 → 详情渲染）、通过原生文件面板导入 17.5 秒中文语音、Tiny 模型本地转写与导出均已实测；测试中发现的「长静音段幻觉」与「自动检测下输出繁体」已修复并在真实录音 WAV 上回归。
-- 浏览器 QA：84/84 项行为断言通过、0 控制台错误；浅/深色、空状态 / 未配置引导、1040×680 窄窗截图与对比度检查见验证文档。
+- 真实应用悬浮录音状态窗联调：录制中最小化主窗口后，屏幕右上角按工作区坐标出现悬浮胶囊；实测暂停（计时冻结、状态变为已暂停）、继续、返回主窗口、在悬浮窗直接完成录音，以及完成后主窗口恢复时自动进入对应纪要/转写详情；悬浮窗在返回或结束后销毁，不常驻占内存。
+- 浏览器 QA：94/94 项行为断言通过、0 控制台错误；覆盖浅/深色、空状态 / 未配置引导、1040×680 窄窗，以及悬浮录音胶囊的计时、暂停 / 继续与完成状态；截图见验证文档。
 
 **已知限制**
 
 - 真实的第三方云端 API（DeepSeek、Claude、Gemini 等）未用真实密钥调用；协议正确性由本地 mock 测试覆盖，请在设置内用「测试连接」验证你的账号与模型。云端转写同理。
 - **腾讯会议应用级隔离采集**已完成目标发现与计划验证，但未在自动化测试中实际进入会议采集；已实测的是系统声音回环采集（同一底层管理器）。首次采集需在系统设置中授予「屏幕与系统录音」权限。
 - 内置本地模型实测使用 Tiny；Base / Small / Large v3 Turbo 的下载地址与大小已通过 HTTP HEAD 验证但未逐一跑转写。Tiny 的中文同音字准确率有限，正式使用建议 Base 及以上。
-- 当前 Release 仅提供 Apple Silicon（arm64）、ad-hoc 签名、未公证，不含自动更新。
-- 浏览器 `pnpm dev` 直接打开时是**演示模式**（内存示例数据 + 模拟管线），仅用于预览与 UI 走查；真实功能通过 Tauri 运行 `Release/Sonora.app` 或 `pnpm tauri dev` 使用。
+- 当前 Release 仅提供 Apple Silicon（arm64）、ad-hoc 签名、未公证，不含自动更新。由于 ad-hoc 签名在重新构建后会变化，更新安装新构建后首次读取已保存的 API Key 时，macOS 可能弹出钥匙串访问确认；选择「始终允许」并输入登录密码即可，Key 本身不会丢失。
+- 浏览器 `pnpm dev` 直接打开时是**演示模式**（内存示例数据 + 模拟管线），仅用于预览与 UI 走查；真实功能通过安装 `Release/Sonora-0.1.0-macOS-arm64.dmg` 中的 `Sonora.app` 或运行 `pnpm tauri dev` 使用。
 
 ## 设计参考
 

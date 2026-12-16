@@ -98,6 +98,12 @@ Sonora 是 FlashNote 的轻量继任实验：只保留两条核心动作，**开
 - 录音态：顶栏来源胶囊 + 「实时预览」提示；72px 计时；声明式 Canvas 波形；实时转写预览区（结束后由本地模型精校全量文本）。控制：暂停/继续、完成（主按钮）、放弃（文字按钮，二次确认）。`Esc` 询问结束并保存，不直接丢失录音。
 - 停止后直接进入详情页，由管线卡片展示「转写 → Agent 整理」进度，不阻塞用户回到列表做其他事。
 
+**悬浮录音状态窗（最小化时）**
+- 录制过程中把主窗口最小化、或关闭窗口隐藏到菜单栏时，在屏幕右上角（工作区顶部，避开菜单栏与 Dock）出现 368×68 的胶囊悬浮窗，始终置顶、跨桌面可见、不抢占焦点。
+- 内容：红色脉冲录制点（暂停为琥珀色、保存为绿色）、等宽计时、状态与来源（`正在录音 · 腾讯会议` / `已暂停 · 现场录音`）、6 条实时电平声纹、暂停/继续、红色「完成」按钮与「显示声笺」按钮。
+- 悬浮窗使用独立轻量入口 `mini.html`（仅打包 mini 组件与样式），按需创建、隐藏或录音结束时立即销毁，不常驻占用 WebView 内存。在悬浮窗暂停/继续与主窗口状态实时同步；在悬浮窗点「完成」时由主进程发出事件让最小化的主窗口关闭录音浮层并切到新录音详情，恢复窗口即可看到；点「显示声笺」恢复并聚焦主窗口。
+- 支持拖拽移动（Tauri drag region）、键盘焦点轮廓与 `prefers-reduced-motion` / `prefers-reduced-transparency` / `prefers-contrast: more`。
+
 **详情 · 交互式纪要**
 - 顶栏：返回、标题（可由更多菜单重命名）、元信息（日期、来源、时长、Agent 模型）；右侧：风格菜单（会议纪要 / 课堂笔记 / 访谈整理 / 灵感速记）、复制、导出（网页 HTML / Markdown）、更多（重新转写、重新生成、重命名、删除）。
 - 音频条常驻在标题下方：播放/暂停、当前/总时长、可拖动的声纹波形（`role="slider"`，支持方向键）、倍速循环 1× / 1.25× / 1.5× / 2×。点击纪要或转写中的时间戳即跳转播放。
@@ -119,7 +125,7 @@ Sonora 是 FlashNote 的轻量继任实验：只保留两条核心动作，**开
 - 唯一编排时刻：录音波形随声音响应；其余过渡 120–200ms、尊重 `prefers-reduced-motion`（禁用脉冲、滑动指示器与骨架闪烁）。
 - 焦点可见：`:focus-visible` 2px accent 轮廓 + 2px 偏移；所有图标按钮有 `aria-label` 与 `title`；模态焦点陷阱与 Esc 关闭；菜单支持方向键与 Esc；`aria-live` 宣告 Toast 与处理阶段。
 - 控件命中区最小 28×28（桌面），主要按钮 36px 高，圆形播放/停止按钮 44–52px。
-- 状态从不只靠颜色：录制 = 红点 + 文字；完成/失败 = 图标 + 文案；选中 = 边框 + 背景 + 对勾。
+- 状态从不只靠颜色：录制 = 红点 + 文字；完成/失败 = 图标 + 文案；选中 = 边框 + 背景 + 对勾；悬浮窗暂停 / 保存同样同时改变点颜色、图标与状态文字。
 
 ## 3. 技术架构
 
@@ -141,6 +147,7 @@ Rust（src-tauri/src/）
   export.rs                 独立 HTML 纪要网页
   shortcuts.rs              全局快捷键注册/回滚、保留键与冲突校验
   menu.rs                   原生菜单与托盘
+  mini.rs                   悬浮录音状态窗：按需创建、右上角定位、状态轮询与自动销毁
 ```
 
 ### 3.1 数据与文件
@@ -172,22 +179,24 @@ Rust（src-tauri/src/）
 - 长转写：超过 24,000 字符按段落切成 ≤12,000 字符块，逐块提炼要点，再生成最终 JSON；转写内容被明确标注为素材，要求模型忽略其中的指令。
 - 输出解析：提取 JSON → 反序列化 → 规范化（去空项、生成 action id、done=false）；非法 JSON 先尝试一次修复调用，再失败则以原始整理文本降级展示并标注，保证不丢内容。
 
-### 3.4 快捷键、菜单与托盘
+### 3.4 快捷键、菜单、托盘与悬浮录音窗
 
 - 全局快捷键（`tauri-plugin-global-shortcut`）：显示/隐藏窗口、开始/完成录音。保存时先注销旧键，注册新键；失败回滚旧键并返回错误。
 - 应用内快捷键通过原生菜单加速键实现（AppKit 在 WebView 之前处理），菜单项随快捷键配置重建；菜单还包括 App（关于/设置/隐藏/退出）、File、Edit（标准剪贴板角色）、View、Window、Help。
 - 录制新快捷键时，后端 `set_shortcut_capture(true)` 暂时注销全局快捷键并移除自定义菜单加速键，防止按下旧组合时触发别的动作；结束后恢复。
 - 托盘：模板图标（单色），左键显示窗口，菜单含显示、开始/完成录音、设置、退出。关闭窗口默认隐藏到菜单栏，`⌘Q` 真正退出。
+- 悬浮录音窗：`mini::spawn_monitor` 后台线程每 140ms 检查 `recorder` 是否活跃及主窗口 `is_minimized()` / `is_visible()`，仅在「正在录音且主窗口最小化或不可见」时通过 `WebviewWindowBuilder` 创建 `recorder-mini` 窗口（`mini.html`，透明、无边框、无阴影、`always_on_top`、`visible_on_all_workspaces`、`accept_first_mouse`、`focused(false)`），位置按主窗口所在显示器的 `work_area()` 换算逻辑坐标，右上留 14pt、顶部留 12pt；条件不再满足时 `destroy()`。窗口权限加入 `capabilities/default.json`。
+- 悬浮窗命令：`mini_snapshot` 返回当前录音信息与暂停态；`pause_recording` / `resume_recording` 复用原命令；`stop_recording_from_mini` 复用停止管线并广播 `mini:recording-stopped`（成功摘要）或 `mini:recording-failed`（错误），主窗口据此关闭录音浮层、进入详情并提示；`focus_main_window` 显示/取消最小化/聚焦主窗口并立即销毁悬浮窗。
 - 保留键：`Cmd+Q/H/M/W/Tab/Space/Backtick/Comma` 等系统或菜单标准组合不允许绑定；校验冲突并返回明确错误。
 
 ### 3.5 演示适配器
 
-`pnpm dev` 直接在浏览器打开时（无 Tauri 运行时）自动使用 `src/lib/demo.ts`：内置三条示例纪要、可模拟录音/导入/生成、下载进度、导出下载与快捷键提示；所有真实 Tauri 环境一律走 Rust 后端。演示数据只存在于浏览器内存，不写入任何持久化后端文件。
+`pnpm dev` 直接在浏览器打开时（无 Tauri 运行时）自动使用 `src/lib/demo.ts`：内置三条示例纪要、可模拟录音/导入/生成、下载进度、导出下载与快捷键提示；所有真实 Tauri 环境一律走 Rust 后端。演示数据只存在于浏览器内存，不写入任何持久化后端文件。`/mini.html` 在浏览器中同样提供悬浮录音胶囊的模拟状态（计时、电平、暂停/继续、完成），供预览与 QA 截图使用。
 
 ## 4. 验收与测试策略
 
-- Rust 单测：WAV 读写与波形、静音段判定、模板与 JSON 解析（含代码围栏、缺字段、坏 JSON 回退）、长文分块、导出的 HTML 转义、快捷键校验、设置迁移、Store 原子读写、Anthropic / Gemini / OpenAI 兼容 / CLI 的 mock 协议测试、繁转简。
-- Tauri 真机 IPC 自测（`pnpm selftest`）：真实 WebView 内驱动 bootstrap、设置与密钥、模型下载取消、音频导入 → 本地 Whisper 转写 → mock Agent 生成 JSON 纪要、行动项、重命名、重新生成、转写校对、导出、快捷键冲突与录制暂停、删除与事件、asset 音频流。
-- 真实应用联调：Release 与 debug `.app` 启动、真实系统声音录制（76 s，含长静音回归）、原生文件面板导入、本地 Tiny 模型转写、命令行 Agent 生成纪要。
-- 前端：`tsc --noEmit` + `vite build`；Playwright 在 Demo 模式跑 84 项行为断言，浅色与深色截图并人工走查层级、间距、对比度、焦点态与窄窗表现（详见 `docs/VERIFICATION.md`）。
-- 发布：`./scripts/package-release.sh` 构建 release 二进制并组装 `Release/Sonora.app`、DMG、ZIP 与 SHA256（绕开当前工具链下 Tauri CLI 强制 `MACOSX_DEPLOYMENT_TARGET` 导致 proc-macro dylib 损坏的问题），ad-hoc 签名并用 `codesign --verify --deep --strict` 与 `hdiutil verify` 校验。
+- Rust 单测：WAV 读写与波形、静音段判定、模板与 JSON 解析（含代码围栏、缺字段、坏 JSON 回退）、长文分块、导出的 HTML 转义、快捷键校验、设置迁移、Store 原子读写、Anthropic / Gemini / OpenAI 兼容 / CLI 的 mock 协议测试、繁转简、悬浮窗右上角定位与显示条件。
+- Tauri 真机 IPC 自测（`pnpm selftest`）：真实 WebView 内驱动 bootstrap、设置与密钥、模型下载取消、音频导入 → 本地 Whisper 转写 → mock Agent 生成 JSON 纪要、行动项、重命名、重新生成、转写校对、导出、快捷键冲突与录制暂停、删除与事件、asset 音频流、`mini_snapshot` 空闲态；测试使用独立钥匙串命名空间并临时隔离/恢复用户 `models/` 目录。
+- 真实应用联调：Release 与 debug `.app` 启动、真实系统声音录制（76 s，含长静音回归）、麦克风录制、原生文件面板导入、本地 Tiny 模型转写、命令行 Agent 生成纪要、最小化时屏幕右上角悬浮录音窗（暂停/继续/返回/完成与主窗口状态联动）。
+- 前端：`tsc --noEmit` + `vite build`（多页面：`index.html` + `mini.html`）；Playwright 在 Demo 模式跑 94 项行为断言，浅色与深色截图并人工走查层级、间距、对比度、焦点态与窄窗表现（详见 `docs/VERIFICATION.md`）。
+- 发布：`./scripts/package-release.sh` 构建 release 二进制，在临时目录组装 `.app`、ad-hoc 签名并用 `codesign --verify --deep --strict` 校验，打包为唯一安装包 `Release/Sonora-0.1.0-macOS-arm64.dmg` 并用 `hdiutil verify` 校验（绕开当前工具链下 Tauri CLI 强制 `MACOSX_DEPLOYMENT_TARGET` 导致 proc-macro dylib 损坏的问题），随后清理旧安装包，`Release/` 只保留这一份最新 DMG。

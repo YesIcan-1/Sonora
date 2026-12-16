@@ -293,6 +293,8 @@ export interface AppEvents {
   "model:progress": ModelProgress;
   "shortcut:action": string;
   "menu:action": string;
+  "mini:recording-stopped": RecordingSummary;
+  "mini:recording-failed": string;
 }
 
 export type ExportFormat = "html" | "markdown";

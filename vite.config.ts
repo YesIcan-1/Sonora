@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -16,5 +17,11 @@ export default defineConfig({
   build: {
     target: "safari16",
     sourcemap: false,
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        mini: fileURLToPath(new URL("./mini.html", import.meta.url)),
+      },
+    },
   },
 });

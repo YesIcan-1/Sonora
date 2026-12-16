@@ -221,12 +221,7 @@ pub fn resume_recording(state: State<'_, Arc<AppState>>) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
-pub async fn stop_recording(
-    app: AppHandle,
-    state: State<'_, Arc<AppState>>,
-) -> AppResult<RecordingSummary> {
-    let state = state.inner().clone();
+async fn stop_recording_inner(app: AppHandle, state: Arc<AppState>) -> AppResult<RecordingSummary> {
     let _gate = state.recording_gate.lock().await;
     let active = state
         .recorder
@@ -307,6 +302,56 @@ pub async fn stop_recording(
         Work::Retry,
     );
     Ok(summary)
+}
+
+#[tauri::command]
+pub async fn stop_recording(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> AppResult<RecordingSummary> {
+    stop_recording_inner(app, state.inner().clone()).await
+}
+
+#[tauri::command]
+pub async fn stop_recording_from_mini(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> AppResult<RecordingSummary> {
+    let result = stop_recording_inner(app.clone(), state.inner().clone()).await;
+    // The main window owns the detail view and overlay lifecycle; let it react even while
+    // minimized so the finished recording opens as soon as the user returns.
+    match &result {
+        Ok(summary) => {
+            let _ = app.emit("mini:recording-stopped", summary);
+        }
+        Err(message) => {
+            let _ = app.emit("mini:recording-failed", message);
+        }
+    }
+    result
+}
+
+#[tauri::command]
+pub fn mini_snapshot(state: State<'_, Arc<AppState>>) -> MiniRecorderSnapshot {
+    let guard = state.recorder.lock().unwrap_or_else(|e| e.into_inner());
+    match guard.as_ref() {
+        Some(active) => MiniRecorderSnapshot {
+            active: true,
+            info: Some(active.info.clone()),
+            paused: active.controls.paused.load(Ordering::Relaxed),
+        },
+        None => MiniRecorderSnapshot {
+            active: false,
+            info: None,
+            paused: false,
+        },
+    }
+}
+
+#[tauri::command]
+pub fn focus_main_window(app: AppHandle) {
+    crate::menu::show_main_window(&app);
+    crate::mini::hide(&app);
 }
 
 #[tauri::command]

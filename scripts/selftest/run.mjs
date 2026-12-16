@@ -28,16 +28,22 @@ function run(cmd, args, options = {}) {
 
 async function main() {
   fs.mkdirSync(exportsDir, { recursive: true });
-  fs.mkdirSync(path.join(dataDir, "models"), { recursive: true });
 
-  // 1) Tiny local model (required for the local transcription assertion).
-  const tinyPath = path.join(dataDir, "models", "ggml-tiny.bin");
-  if (!fs.existsSync(tinyPath)) {
-    const source = process.env.SONORA_TEST_MODEL;
-    if (!source || !fs.existsSync(source)) {
-      throw new Error("未找到 ggml-tiny.bin。请先下载 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin 到应用数据目录 models/，或设置 SONORA_TEST_MODEL。");
-    }
-    fs.copyFileSync(source, tinyPath);
+  // 1) Tiny local model (required for the local transcription assertion). Never rely on or
+  // pollute the user's downloaded models: the models directory is swapped out for the test.
+  const existingTiny = path.join(dataDir, "models", "ggml-tiny.bin");
+  let tinySource = process.env.SONORA_TEST_MODEL && fs.existsSync(process.env.SONORA_TEST_MODEL) ? process.env.SONORA_TEST_MODEL : "";
+  if (!tinySource && fs.existsSync(existingTiny)) {
+    tinySource = path.join(tmpRoot, "ggml-tiny-source.bin");
+    fs.copyFileSync(existingTiny, tinySource);
+  }
+  if (!tinySource) {
+    throw new Error("未找到 ggml-tiny.bin。请先下载 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin 到应用数据目录 models/，或设置 SONORA_TEST_MODEL。");
+  }
+  if (tinySource.startsWith(dataDir + path.sep)) {
+    const isolated = path.join(tmpRoot, "ggml-tiny-source.bin");
+    fs.copyFileSync(tinySource, isolated);
+    tinySource = isolated;
   }
 
   // 2) Chinese speech sample (or SONORA_TEST_WAV).
@@ -98,25 +104,38 @@ async function main() {
   if (!fs.existsSync(appBinary)) throw new Error(`built binary not found: ${appBinary}`);
   console.log("[selftest] build finished");
 
-  // 5) Backup user data (library + settings + fallback secrets), then start from a clean library.
+  // 5) Backup user data (library + settings + fallback secrets + models), then start clean.
   const backupDir = path.join(tmpRoot, "backup");
-  fs.mkdirSync(backupDir, { recursive: true });
   const libDir = path.join(dataDir, "library");
   const settingsPath = path.join(dataDir, "settings.json");
   const secretsPath = path.join(dataDir, "secrets.json");
-  if (fs.existsSync(libDir)) fs.cpSync(libDir, path.join(backupDir, "library"), { recursive: true });
-  if (fs.existsSync(settingsPath)) fs.copyFileSync(settingsPath, path.join(backupDir, "settings.json"));
-  if (fs.existsSync(secretsPath)) fs.copyFileSync(secretsPath, path.join(backupDir, "secrets.json"));
-  removeIfExists(libDir);
-  removeIfExists(settingsPath);
-  removeIfExists(secretsPath);
-  removeIfExists(logFile);
-  removeIfExists(doneFile);
-
+  const modelsDir = path.join(dataDir, "models");
+  const modelsBackup = path.join(dataDir, ".models.selftest-backup");
+  let modelsBackedUp = false;
+  let backupsPrepared = false;
   let mock = null;
   let app = null;
   let exitCode = 1;
   try {
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+    if (fs.existsSync(libDir)) fs.cpSync(libDir, path.join(backupDir, "library"), { recursive: true });
+    if (fs.existsSync(settingsPath)) fs.copyFileSync(settingsPath, path.join(backupDir, "settings.json"));
+    if (fs.existsSync(secretsPath)) fs.copyFileSync(secretsPath, path.join(backupDir, "secrets.json"));
+    backupsPrepared = true;
+    removeIfExists(libDir);
+    removeIfExists(settingsPath);
+    removeIfExists(secretsPath);
+    if (fs.existsSync(modelsDir)) {
+      removeIfExists(modelsBackup);
+      fs.renameSync(modelsDir, modelsBackup);
+      modelsBackedUp = true;
+    }
+    fs.mkdirSync(modelsDir, { recursive: true });
+    fs.copyFileSync(tinySource, path.join(modelsDir, "ggml-tiny.bin"));
+    removeIfExists(logFile);
+    removeIfExists(doneFile);
+
     mock = spawn(process.execPath, [path.join(here, "mock-server.mjs")], {
       env: { ...process.env, SELFTEST_PORT: String(port), SELFTEST_LOG: logFile, SELFTEST_DONE: doneFile },
       stdio: ["ignore", "pipe", "pipe"],
@@ -129,7 +148,7 @@ async function main() {
     const appOut = fs.openSync(appLog, "w");
     app = spawn(appBinary, [], {
       cwd: path.dirname(appBinary),
-      env: { ...process.env, RUST_BACKTRACE: "1" },
+      env: { ...process.env, RUST_BACKTRACE: "1", SONORA_KEYCHAIN_SERVICE: "com.sonora.selftest" },
       stdio: ["ignore", appOut, appOut],
     });
 
@@ -169,24 +188,27 @@ async function main() {
     try { app?.kill("SIGKILL"); } catch { /* ignore */ }
     try { mock?.kill("SIGKILL"); } catch { /* ignore */ }
 
-    // Restore user data.
-    removeIfExists(libDir);
-    removeIfExists(settingsPath);
-    removeIfExists(secretsPath);
-    if (fs.existsSync(path.join(backupDir, "library"))) {
-      fs.cpSync(path.join(backupDir, "library"), libDir, { recursive: true });
-    }
-    if (fs.existsSync(path.join(backupDir, "settings.json"))) {
-      fs.copyFileSync(path.join(backupDir, "settings.json"), settingsPath);
-    }
-    if (fs.existsSync(path.join(backupDir, "secrets.json"))) {
-      fs.copyFileSync(path.join(backupDir, "secrets.json"), secretsPath);
-    }
-    // Clean the test-only keychain entry if the keyring backend accepted it.
-    spawnSync("/usr/bin/security", ["delete-generic-password", "-s", "com.sonora.desktop", "-a", "agent:custom"], { encoding: "utf8" });
-    // Remove any leftover partial model download.
-    for (const name of fs.readdirSync(path.join(dataDir, "models"))) {
-      if (name.endsWith(".part")) removeIfExists(path.join(dataDir, "models", name));
+    if (backupsPrepared) {
+      // Restore user data.
+      removeIfExists(libDir);
+      removeIfExists(settingsPath);
+      removeIfExists(secretsPath);
+      if (fs.existsSync(path.join(backupDir, "library"))) {
+        fs.cpSync(path.join(backupDir, "library"), libDir, { recursive: true });
+      }
+      if (fs.existsSync(path.join(backupDir, "settings.json"))) {
+        fs.copyFileSync(path.join(backupDir, "settings.json"), settingsPath);
+      }
+      if (fs.existsSync(path.join(backupDir, "secrets.json"))) {
+        fs.copyFileSync(path.join(backupDir, "secrets.json"), secretsPath);
+      }
+      // Restore the user's models directory (or remove the test-created one).
+      removeIfExists(modelsDir);
+      if (modelsBackedUp) fs.renameSync(modelsBackup, modelsDir);
+      // Clean the test-only keychain entry if the keyring backend accepted it.
+      for (const service of ["com.sonora.selftest", "com.sonora.desktop"]) {
+        spawnSync("/usr/bin/security", ["delete-generic-password", "-s", service, "-a", "agent:custom"], { encoding: "utf8" });
+      }
     }
     if (exitCode === 0) removeIfExists(tmpRoot);
     else console.log(`[selftest] artifacts kept at ${tmpRoot}`);

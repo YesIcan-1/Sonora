@@ -5,6 +5,7 @@ mod commands;
 mod export;
 mod jobs;
 mod menu;
+mod mini;
 mod minutes;
 mod model_manager;
 mod models;
@@ -50,6 +51,7 @@ pub fn run() {
             menu::create_tray(app.handle()).map_err(setup_error)?;
             shortcuts::apply_global_shortcuts(app.handle(), &state, &settings.shortcuts)
                 .map_err(setup_error)?;
+            mini::spawn_monitor(app.handle().clone(), state.clone());
 
             Ok(())
         })
@@ -58,9 +60,11 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                // Keep Sonora alive in the menu bar; Cmd+Q quits.
-                api.prevent_close();
-                let _ = window.hide();
+                if window.label() == "main" {
+                    // Keep Sonora alive in the menu bar; Cmd+Q quits.
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -71,6 +75,9 @@ pub fn run() {
             commands::pause_recording,
             commands::resume_recording,
             commands::stop_recording,
+            commands::stop_recording_from_mini,
+            commands::mini_snapshot,
+            commands::focus_main_window,
             commands::discard_recording,
             commands::import_audio,
             commands::get_recording,
@@ -102,6 +109,7 @@ pub fn run() {
             // Release the cached Whisper/Metal context before the process exits; otherwise
             // ggml's Metal teardown can assert while draining its resource set.
             if let RunEvent::Exit = event {
+                mini::stop_monitor();
                 transcribe::clear_model_cache();
             }
             #[cfg(target_os = "macos")]

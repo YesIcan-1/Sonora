@@ -355,6 +355,8 @@ try {
     await page.waitForTimeout(250);
     await shot(page, "settings-general-bottom-light");
     record((await page.locator(".about-brand").innerText()).includes("声笺 Sonora"), "about card visible at settings bottom");
+    const aboutText = await page.locator(".about-card").innerText();
+    record(!/FlashNote|微信输入法|轻量实验/.test(aboutText), "about card omits third-party design references");
   });
   await ctx.close();
 
@@ -441,6 +443,50 @@ try {
     await shot(dp, "settings-transcription-dark");
     record(true, "dark mode screenshots captured");
     await dctx.close();
+  });
+
+  // ──────────────────────── Floating recording status pill ────────────────────────
+  await step("Mini recorder floating pill (browser preview)", async () => {
+    const mctx = await browser.newContext({
+      viewport: { width: 368, height: 68 },
+      deviceScaleFactor: 2,
+      colorScheme: "dark",
+    });
+    const mp = await mctx.newPage();
+    mp.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(`[mini] ${msg.text()}`);
+    });
+    mp.on("pageerror", (err) => consoleErrors.push(`[mini] PAGEERROR ${err.message}`));
+    await mp.goto(`${base}/mini.html`, { waitUntil: "networkidle" });
+    await mp.evaluate(() => {
+      document.documentElement.style.background =
+        "linear-gradient(135deg, #6b7a90 0%, #a9aebb 46%, #3a4150 100%)";
+    });
+    await mp.waitForTimeout(250);
+    const timer1 = await mp.locator(".mini-timer").innerText();
+    record(/^00:4\d$/.test(timer1), "mini pill shows running timer", timer1);
+    record((await mp.locator(".mini-sub").innerText()).includes("正在录音 · 腾讯会议"), "mini pill shows recording state and source");
+    record((await mp.locator(".mini-bars i").count()) === 6, "mini pill renders live level bars");
+    await mp.waitForTimeout(420);
+    const timer2 = await mp.locator(".mini-timer").innerText();
+    record(timer2 !== timer1, "mini pill timer advances while recording", `${timer1} → ${timer2}`);
+    await mp.getByRole("button", { name: "暂停录音" }).click();
+    await mp.waitForTimeout(160);
+    const pausedTimer = await mp.locator(".mini-timer").innerText();
+    await mp.waitForTimeout(420);
+    record((await mp.locator(".mini-timer").innerText()) === pausedTimer, "mini pill timer freezes while paused");
+    record((await mp.locator(".mini-sub").innerText()).includes("已暂停"), "mini pill shows paused status");
+    record((await mp.locator(".mini-shell").getAttribute("class")).includes("is-paused"), "mini pill applies paused visual state");
+    await mp.getByRole("button", { name: "继续录音" }).click();
+    await mp.waitForTimeout(1250);
+    record((await mp.locator(".mini-timer").innerText()) !== pausedTimer, "mini pill resumes after continuing");
+    await mp.mouse.move(4, 4);
+    await mp.waitForTimeout(240);
+    await mp.screenshot({ path: path.join(out, "mini-recorder.png") });
+    await mp.getByRole("button", { name: "完成录音" }).click();
+    await mp.waitForTimeout(560);
+    record((await mp.locator(".mini-sub").innerText()).includes("已保存"), "mini pill shows saved state after finishing in preview");
+    await mctx.close();
   });
 
   // ───────────────────────────── Narrow window ─────────────────────────────

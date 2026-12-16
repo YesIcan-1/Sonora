@@ -1,0 +1,299 @@
+@import "./tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font-sans);
+  color: #F5F5F7;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+button:focus-visible {
+  outline: 2px solid #98A9FF;
+  outline-offset: 2px;
+}
+
+.mini-shell {
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+}
+
+.mini-pill {
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 9px 0 14px;
+  border-radius: 28px;
+  background: linear-gradient(180deg, rgba(40, 43, 50, 0.94) 0%, rgba(24, 26, 31, 0.96) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 10px 26px rgba(0, 0, 0, 0.34),
+    0 2px 6px rgba(0, 0, 0, 0.22);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  backdrop-filter: blur(24px) saturate(1.5);
+  animation: mini-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes mini-in {
+  from {
+    opacity: 0;
+    transform: translateY(-7px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.mini-status {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.mini-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #FF6B61;
+  box-shadow: 0 0 0 0 rgba(255, 107, 97, 0.5);
+  animation: mini-pulse 1.6s ease-out infinite;
+}
+
+@keyframes mini-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 107, 97, 0.46);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(255, 107, 97, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 107, 97, 0);
+  }
+}
+
+.mini-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mini-timer {
+  font-family: var(--font-rounded);
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  color: #F7F7F9;
+}
+
+.mini-sub {
+  max-width: 118px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: #B9BDC6;
+}
+
+.mini-shell.is-paused .mini-rec-dot {
+  background: #F2B45C;
+  animation: none;
+  box-shadow: none;
+}
+
+.mini-shell.is-paused .mini-timer {
+  color: #E8E9EC;
+}
+
+.mini-shell.is-paused .mini-sub {
+  color: #F2C57C;
+}
+
+.mini-shell.is-saved .mini-rec-dot {
+  background: #4CD38A;
+  animation: none;
+  box-shadow: none;
+}
+
+.mini-shell.is-saved .mini-sub {
+  color: #9CE3BD;
+}
+
+.mini-bars {
+  width: 40px;
+  height: 24px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 1px;
+}
+
+.mini-bars i {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #D2DAFF 0%, #8FA3FF 100%);
+  transform-origin: center;
+  transition: transform 110ms linear, opacity 160ms ease;
+  opacity: 0.95;
+}
+
+.mini-bars.is-idle i {
+  background: #8B909C;
+  opacity: 0.55;
+}
+
+.mini-divider {
+  width: 1px;
+  height: 22px;
+  flex: none;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.mini-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.mini-icon-btn {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: rgba(245, 245, 247, 0.82);
+  transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease, opacity 0.14s ease;
+}
+
+.mini-icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.11);
+  color: #FFFFFF;
+}
+
+.mini-icon-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.mini-icon-btn:disabled {
+  opacity: 0.38;
+}
+
+.mini-stop-btn {
+  height: 30px;
+  padding: 0 11px 0 9px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 15px;
+  background: #D93F39;
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: background 0.14s ease, transform 0.1s ease, opacity 0.14s ease;
+}
+
+.mini-stop-btn:hover:not(:disabled) {
+  background: #E64A43;
+}
+
+.mini-stop-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.mini-stop-btn:disabled {
+  opacity: 0.55;
+}
+
+.mini-spin {
+  animation: mini-spin 0.8s linear infinite;
+}
+
+@keyframes mini-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-pill,
+  .mini-spin {
+    animation: none;
+  }
+  .mini-rec-dot {
+    animation: none;
+  }
+  .mini-bars i {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .mini-pill {
+    background: #1B1D21;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .mini-pill {
+    box-shadow:
+      inset 0 0 0 1.5px rgba(255, 255, 255, 0.42),
+      0 10px 26px rgba(0, 0, 0, 0.4);
+  }
+  .mini-sub {
+    color: #E3E5EA;
+  }
+}

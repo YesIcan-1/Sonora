@@ -1090,7 +1090,7 @@ function GeneralPanel({ bootstrap }: { bootstrap: Bootstrap }) {
           <span>本地优先</span>
         </div>
         <p className="about-footnote">
-          一个参考 FlashNote、借鉴微信输入法 AI 录音笔体验的轻量实验：只保留「录下来」与「得到可以直接用的纪要」两件事。
+          只保留「录下来」与「得到可以直接用的纪要」两件事。
           快捷键 <Kbd accelerator={getShortcut(settings.shortcuts, "global.toggleRecording")} /> 可随时开始或结束录音。
         </p>
       </section>

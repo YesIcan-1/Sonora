@@ -7,6 +7,15 @@ use std::sync::Mutex;
 
 const SERVICE: &str = "com.sonora.desktop";
 
+fn service_name() -> String {
+    // Tests use a separate keychain namespace so they never touch real user keys.
+    std::env::var("SONORA_KEYCHAIN_SERVICE")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| SERVICE.to_string())
+}
+
 /// Stores API keys in the macOS Keychain when available and falls back to a 0600 JSON file.
 /// Plaintext secrets are never sent to the frontend or logged.
 pub struct SecretStore {
@@ -30,7 +39,7 @@ impl SecretStore {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         #[cfg(target_os = "macos")]
         {
-            if let Ok(entry) = keyring::Entry::new(SERVICE, key) {
+            if let Ok(entry) = keyring::Entry::new(&service_name(), key) {
                 if entry.set_password(trimmed).is_ok() {
                     let _ = self.fallback_remove(key);
                     return Ok(());
@@ -44,7 +53,7 @@ impl SecretStore {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         #[cfg(target_os = "macos")]
         {
-            if let Ok(entry) = keyring::Entry::new(SERVICE, key) {
+            if let Ok(entry) = keyring::Entry::new(&service_name(), key) {
                 if let Ok(value) = entry.get_password() {
                     if !value.is_empty() {
                         return Some(value);
@@ -59,7 +68,7 @@ impl SecretStore {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         #[cfg(target_os = "macos")]
         {
-            if let Ok(entry) = keyring::Entry::new(SERVICE, key) {
+            if let Ok(entry) = keyring::Entry::new(&service_name(), key) {
                 let _ = entry.delete_credential();
             }
         }
