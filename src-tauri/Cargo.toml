@@ -1,0 +1,45 @@
+[package]
+name = "sonora"
+version = "0.1.0"
+description = "声笺 Sonora — 录下来，剩下的交给本地 Whisper 和你的 Agent。"
+authors = ["Sonora"]
+edition = "2021"
+rust-version = "1.88"
+default-run = "sonora"
+
+[lib]
+name = "sonora_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.1", features = ["tray-icon", "image-png", "protocol-asset"] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-clipboard-manager = "2.5.0"
+tauri-plugin-global-shortcut = "2.4.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "process", "macros", "rt-multi-thread", "fs", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "stream", "native-tls"] }
+hound = "3.5.1"
+whisper-rs = { version = "0.16.0", features = ["metal"] }
+capture-system-or-process-audio = "1.4.2"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+num_cpus = "1"
+shell-words = "1.1"
+zhhz = "0.8.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+panic = "unwind"
+# Note: do not enable `strip = true` here. On current macOS toolchains, stripping the
+# release proc-macro dylibs produces a malformed LINKEDIT string pool that rustc cannot dlopen
+# ("mis-aligned LINKEDIT string pool"), which breaks every crate that uses derive macros.

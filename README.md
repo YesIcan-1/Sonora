@@ -1,0 +1,165 @@
+# 声笺 Sonora
+
+> 把声音写成纸面。录下来，剩下的交给本地 Whisper 和你的 Agent。
+
+参考 [FlashNote](../FlashNote) 的转写 / 纪要经验，借鉴微信输入法 AI 录音笔「只做两件事」的产品思路，用 **Rust + Tauri 2** 重新实现的轻量 macOS 录音纪要应用。
+
+![首页](docs/screenshots/home-light.png)
+
+| 交互式纪要 | 录音工作台 |
+| --- | --- |
+| ![纪要](docs/screenshots/detail-light.png) | ![录音](docs/screenshots/record-live-light.png) |
+
+## 它只做两件事
+
+1. **把声音录下来**：本地腾讯会议音频（可同时混入你的麦克风）、现场麦克风、系统声音，或导入任意常见音频 / 视频文件。
+2. **把声音变成可以直接用的纪要**：本机 Whisper 转写 → 发送转写文本给你选择的 Agent 平台 → 生成结构化、可勾选、可分享的交互式纪要网页。
+
+没有账户体系、没有硬件绑定、没有启动广告、没有复杂的文件管理。音频与转写只保存在这台 Mac 上；只有转写文本会发送给你配置的 Agent（本地模型 / 命令行 Agent 则完全不出本机）。
+
+## 功能
+
+- **三条输入路径统一管线**
+  - **腾讯会议**：通过 Core Audio Process Tap 隔离「腾讯会议」应用的声音，可同时混入麦克风（无需 BlackHole 等虚拟声卡）；未检测到腾讯会议时如实回退为系统声音。
+  - **现场录音**：默认麦克风，适合面谈、课程、口述灵感。
+  - **导入文件**：`wav / mp3 / m4a / aac / flac / ogg / opus / mp4 / mov / mkv / webm / caf / aiff` 等，优先 `ffmpeg`，未安装时回退 macOS 自带 `afconvert`，统一规范化为 16 kHz 单声道 WAV。
+- **本地转写（内置 whisper.cpp）**：`whisper-rs` + Metal 加速，按需下载 `Tiny / Base / Small / Large v3 Turbo` 模型，支持自定义 `.bin/.gguf` 模型路径；录音时约每 8 秒给出实时预览，结束后由全量转写覆盖。自动过滤静音段幻觉、将中文统一为简体。可选云端 Whisper 兼容接口。
+- **Agent 纪要，支持常见平台与本地 Agent**
+  - 国内：DeepSeek、通义千问、Kimi、智谱 GLM、豆包 · 火山方舟、硅基流动
+  - 国际：OpenAI、OpenRouter、Anthropic Claude、Google Gemini
+  - 本地与自定义：Ollama、LM Studio、自定义 OpenAI 兼容、命令行 Agent（Claude Code / Codex / OpenCode 等）
+  - 统一 JSON 约束 + 长文分块 map-reduce + 非法 JSON 修复重试 + 原始内容降级兜底；四种风格：会议纪要 / 课堂笔记 / 访谈整理 / 灵感速记。
+- **交互式纪要报告**：要点、已定事项、可勾选的下一步（负责人 / 期限）、带时间戳的议题脉络与原声摘录；点击时间戳直接跳转播放。可一键导出**独立 HTML 网页**（支持交互勾选、主题分布条形图、浅/深色、打印/PDF、零外部依赖）或 **Markdown**。
+- **转写稿**：时间戳分段、段落搜索高亮、逐段编辑与人工校对标记、随播放高亮定位、一键复制。
+- **快捷键与系统集成**：原生 macOS 菜单、全局快捷键、应用内快捷键**全部可自定义**（含冲突与系统保留键校验、录制时临时暂停全局快捷键）；关闭窗口保留在菜单栏，托盘常驻；浅/深色跟随系统，适配「减弱动态效果 / 降低透明度 / 提高对比度」。
+- **安全**：API Key 优先存系统钥匙串，失败回退到 0600 权限文件，前端永不显示明文；导出文件与日志不包含 Key。
+
+![深色模式](docs/screenshots/detail-dark.png)
+
+更多界面见 [docs/screenshots](docs/screenshots)，完整设计说明见 [docs/DESIGN.md](docs/DESIGN.md)。
+
+## 下载与安装
+
+已构建好的 Apple Silicon（arm64）版本位于 `Release/`：
+
+| 文件 | 说明 |
+| --- | --- |
+| `Release/Sonora.app` | 可直接运行的 macOS 应用（macOS 14.2+） |
+| `Release/Sonora-0.1.0-macOS-arm64.zip` | 应用压缩包（约 6.3 MB） |
+| `Release/Sonora-0.1.0-macOS-arm64.dmg` | 磁盘映像，含 Applications 快捷方式（约 7.1 MB） |
+| `Release/SHA256SUMS.txt` | 校验和 |
+
+> 当前构建为**本地 ad-hoc 签名，未经 Apple 公证**。拷贝到其他 Mac 首次打开时，可能需要在 Finder 中右键 →「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Sonora.app`。
+
+## 首次使用（约 1 分钟）
+
+1. 打开声笺。默认是干净的本地状态：尚未连接 Agent，转写模型在首次需要时按需下载（也可在「设置 → 本地转写」提前选择并下载）。
+2. 点击「新录音」：
+   - 在「转写」一行点击「下载模型并开始」（推荐 Base，约 142 MB；首次也可在设置中切换 Tiny / Small / Large v3 Turbo 或填写自定义模型路径）；
+   - 选择来源（现场录音 / 腾讯会议 / 系统声音）。首次采集时 macOS 会请求「麦克风」「屏幕与系统录音」权限，允许后即可。
+3. 在「设置 → Agent 与纪要」选择平台，填写 Base URL、模型、API Key，点击「测试连接」（或选择命令行 Agent，例如 `claude -p --output-format text`），保存。
+4. 录完或导入后，自动依次完成：本地转写 → Agent 整理 → 进入纪要详情。未连接 Agent 时仍会完成转写，并提示连接后生成。
+5. 对隐私敏感或没有 API Key：选择 `Ollama / LM Studio` 或命令行 Agent，转写文本不离开本机。
+
+## 默认快捷键
+
+| 作用域 | 动作 | 默认快捷键 |
+| --- | --- | --- |
+| 全局（后台也生效） | 显示 / 隐藏声笺 | `⌘⇧M` |
+| 全局 | 开始 / 完成录音 | `⌘⇧R` |
+| 应用内 | 新建录音 | `⌘N` |
+| 应用内 | 导入音频 | `⌘O` |
+| 应用内 | 搜索纪要 | `⌘F` |
+| 应用内 | 生成纪要 | `⌘G` |
+| 应用内 | 复制纪要 | `⌘⇧C` |
+| 应用内 | 导出网页 | `⌘⇧E` |
+| 应用内 | 显示纪要 | `⌘1` |
+| 应用内 | 显示转写 | `⌘2` |
+
+以上全部可在「设置 → 快捷键」中修改：点击键帽后按下新的组合键即可；`Esc` 取消；与已有动作冲突、或使用 `⌘Q / ⌘W / ⌘M / ⌘Space` 等系统保留组合时会报错并保留原值。「恢复全部默认」可一键还原。
+
+## 数据与隐私
+
+- 数据目录：`~/Library/Application Support/com.sonora.desktop/`
+  - `library/<uuid>/audio.wav`（16 kHz mono PCM16）、`transcript.json`、`minutes.json`、`waveform.json`
+  - `library/index.json`（原子写入）
+  - `models/`（本地 Whisper 模型）、`settings.json`（不含密钥）
+- 密钥：服务名 `com.sonora.desktop`、账户 `agent:<provider>` / `stt:<provider>` 的钥匙串条目；钥匙串不可用时回退到 0600 权限的 `secrets.json`。支持环境变量 `DEEPSEEK_API_KEY / DASHSCOPE_API_KEY / MOONSHOT_API_KEY / ZHIPU_API_KEY / ARK_API_KEY / SILICONFLOW_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY` 等。
+- 命令行 Agent 通过标准输入（或 `{prompt}` 参数）接收提示词，输出必须是一段 JSON（或后端会尝试修复/降级）；命令完全由用户填写并在本机执行。
+
+## 从源码运行与构建
+
+环境要求：macOS 14.2+、Xcode Command Line Tools、Rust 1.88+、Node 20+、pnpm、cmake（编译 whisper.cpp）。导入非 WAV 格式建议安装 `ffmpeg`（没有时自动回退 `afconvert`）。
+
+```bash
+pnpm install
+pnpm dev                      # 浏览器演示模式（内置示例数据 + Demo 适配器，不写入本地数据）
+pnpm tauri dev                # 真实 Tauri 开发运行
+pnpm build                    # TypeScript 类型检查 + 前端构建
+pnpm test                     # Rust 单元测试（41 个；另有 2 个手动集成测试）
+pnpm qa                       # 浏览器端 Playwright 走查（先启动 pnpm dev；84 项断言 + 截图）
+pnpm selftest                 # 真实 Tauri 应用 IPC 端到端自测（需要 ggml-tiny.bin，见下）
+./scripts/package-release.sh  # 生成 Release/Sonora.app + zip + dmg + SHA256SUMS
+```
+
+### 关于构建的两个注意点
+
+1. **`pnpm tauri build` 在本机当前工具链上的问题**：Rust 1.96 + Xcode 27 + macOS 27 下，Tauri CLI 会为整个构建强制注入 `MACOSX_DEPLOYMENT_TARGET=14.2`；这会让 release 模式的 proc-macro dylib 生成错误的 LINKEDIT string pool（`mis-aligned LINKEDIT string pool`），导致所有 derive 宏加载失败。`scripts/package-release.sh` 的解决方式是直接执行 `cargo build --release --bins --features tauri/custom-protocol`（Cargo 在该工具链上的默认 deployment target 本身已是 14.2，`otool -l` 可验证 `minos 14.2`），随后按 Tauri 相同的布局组装 `.app` 并 ad-hoc 签名、打包 DMG/ZIP。Debug 构建与 `pnpm tauri dev` 不受影响。
+2. **`pnpm selftest` 需要本地有 `ggml-tiny.bin`**：会优先使用数据目录 `models/ggml-tiny.bin`，也可通过 `SONORA_TEST_MODEL=/path/to/ggml-tiny.bin` 指定。脚本会临时用测试前端重建 debug 应用、备份并恢复你的应用数据目录；测试结束后还原。模型下载地址：`https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin`。
+
+## 工程结构
+
+```
+Sonora/
+├─ src/                     React 19 + TypeScript + Vite 前端（纯 CSS 语义 token）
+│  ├─ components/           Sidebar、Wave（实时声纹 Canvas / 波形进度条）、Menu、Modal、ShortcutRecorder 等
+│  ├─ views/                HomeView、RecordOverlay、DetailView、SettingsView、detail/*
+│  ├─ lib/                  bridge（Tauri IPC ↔ Demo 适配器）、demo、shortcuts、format、types
+│  ├─ hooks/                useAudioPlayer
+│  └─ styles/               tokens / base / shell / components / home / record / detail / settings
+├─ src-tauri/               Rust 后端（Tauri 2）
+│  ├─ src/
+│  │  ├─ capture.rs         Core Audio / ScreenCaptureKit 采集、混音、电平、实时预览
+│  │  ├─ transcribe.rs      whisper-rs 本地转写（Metal、模型缓存、简体转换、静音过滤）+ 云端转写
+│  │  ├─ agent.rs           14 个平台预设 + Anthropic / Gemini / OpenAI 兼容 / CLI 客户端
+│  │  ├─ minutes.rs         模板、分块、JSON 约束、容错解析与回退、Markdown
+│  │  ├─ jobs.rs            串行处理管线、事件推送、失败恢复
+│  │  ├─ export.rs          独立 HTML 纪要网页（内联 CSS/JS，零外部依赖）
+│  │  ├─ model_manager.rs   模型下载/取消/删除
+│  │  ├─ shortcuts.rs       全局快捷键注册回滚、录制暂停
+│  │  ├─ menu.rs            原生菜单、托盘、窗口显示/隐藏
+│  │  ├─ store.rs / settings.rs / secrets.rs / state.rs
+│  │  └─ commands.rs        Tauri 命令入口
+│  ├─ capabilities/         Tauri 权限（dialog、clipboard、window dragging）
+│  ├─ Info.plist            麦克风 / 音频采集 / 屏幕录制用途说明
+│  └─ icons/                应用图标与托盘模板图标
+├─ scripts/
+│  ├─ qa.mjs                浏览器端 UI 行为 + 截图 QA
+│  ├─ selftest/             真实 Tauri WebView 内的 IPC 端到端自测
+│  └─ package-release.sh    可复现的 Release 打包脚本
+├─ docs/                    设计说明、验证记录、界面截图
+└─ Release/                 构建产物（已加入 .gitignore，保留在本地交付）
+```
+
+## 验证与已知限制
+
+详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。摘要：
+
+- Rust：41 个单元测试通过，`cargo clippy --all-targets -- -D warnings` 通过。
+- 真实 Tauri 应用 IPC 自测：bootstrap、设置保存、Agent 测试连接 / 模型列表、音频导入 → 本地 Whisper → JSON 纪要 → 勾选行动项 → 导出 HTML/Markdown → 重命名 → 换风格重生成 → 校对转写 → 快捷键注册/冲突 → 模型取消下载 → 删除 → 事件与 asset 音频流全部通过（对照本地 mock Agent）。
+- 真实 Release 应用：启动、系统声音录制 76 秒（实时预览 → 最终转写 → 命令行 Agent 纪要 → 详情渲染）、通过原生文件面板导入 17.5 秒中文语音、Tiny 模型本地转写与导出均已实测；测试中发现的「长静音段幻觉」与「自动检测下输出繁体」已修复并在真实录音 WAV 上回归。
+- 浏览器 QA：84/84 项行为断言通过、0 控制台错误；浅/深色、空状态 / 未配置引导、1040×680 窄窗截图与对比度检查见验证文档。
+
+**已知限制**
+
+- 真实的第三方云端 API（DeepSeek、Claude、Gemini 等）未用真实密钥调用；协议正确性由本地 mock 测试覆盖，请在设置内用「测试连接」验证你的账号与模型。云端转写同理。
+- **腾讯会议应用级隔离采集**已完成目标发现与计划验证，但未在自动化测试中实际进入会议采集；已实测的是系统声音回环采集（同一底层管理器）。首次采集需在系统设置中授予「屏幕与系统录音」权限。
+- 内置本地模型实测使用 Tiny；Base / Small / Large v3 Turbo 的下载地址与大小已通过 HTTP HEAD 验证但未逐一跑转写。Tiny 的中文同音字准确率有限，正式使用建议 Base 及以上。
+- 当前 Release 仅提供 Apple Silicon（arm64）、ad-hoc 签名、未公证，不含自动更新。
+- 浏览器 `pnpm dev` 直接打开时是**演示模式**（内存示例数据 + 模拟管线），仅用于预览与 UI 走查；真实功能通过 Tauri 运行 `Release/Sonora.app` 或 `pnpm tauri dev` 使用。
+
+## 设计参考
+
+- Apple Human Interface Guidelines（macOS、侧边栏、键盘快捷键、生成式 AI、材质、按钮、颜色、排版、布局）：语义色 token 均按 WCAG 对比度计算（正文/元信息 ≥ 4.5:1），玻璃只用于侧边栏 / 浮层 / Toast 等功能层。
+- 微信输入法 AI 录音笔：「开始录音 → 总结」两步、实时转写预览、自动去口语与纠错、交互式可分享纪要网页。
+- 同目录的 FlashNote：纪要模板与分块 map-reduce 思路、严格 JSON/容错解析、「只做必要功能」的克制。

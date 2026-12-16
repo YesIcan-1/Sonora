@@ -1,0 +1,10 @@
+node_modules/
+dist/
+src-tauri/target/
+.DS_Store
+*.log
+.planning/
+playwright-report/
+test-results/
+qa-output/
+Release/
