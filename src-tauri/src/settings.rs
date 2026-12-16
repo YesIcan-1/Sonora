@@ -356,6 +356,10 @@ impl Shortcuts {
     }
 }
 
+fn default_true_setting() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
@@ -367,6 +371,10 @@ pub struct AppSettings {
     pub default_template: String,
     pub live_preview: bool,
     pub last_source: SourceKind,
+    #[serde(default = "default_true_setting")]
+    pub show_menu_bar_icon: bool,
+    #[serde(default = "default_true_setting")]
+    pub show_dock_icon: bool,
 }
 
 impl Default for AppSettings {
@@ -379,6 +387,8 @@ impl Default for AppSettings {
             default_template: "meeting".into(),
             live_preview: true,
             last_source: SourceKind::Microphone,
+            show_menu_bar_icon: true,
+            show_dock_icon: true,
         }
     }
 }
@@ -409,6 +419,10 @@ impl AppSettings {
         }
         if validate_shortcuts(&self.shortcuts).is_err() {
             self.shortcuts = Shortcuts::default();
+        }
+        // The app-specific Tencent Meeting source was folded into internal audio capture.
+        if self.last_source == SourceKind::TencentMeeting {
+            self.last_source = SourceKind::System;
         }
     }
 }

@@ -38,6 +38,7 @@ import type {
   Bootstrap,
   ModelInfo,
   ModelProgress,
+  SavePreferencesPayload,
   TranscriptionConfig,
   TranscriptionEngineKind,
 } from "../lib/types";
@@ -1001,13 +1002,21 @@ function GeneralPanel({ bootstrap }: { bootstrap: Bootstrap }) {
   const [saving, setSaving] = useState(false);
   const settings = bootstrap.settings;
 
-  const toggleLivePreview = async (checked: boolean) => {
+  const savePreference = async (
+    changes: Partial<SavePreferencesPayload>,
+    successMessage?: string,
+  ) => {
     if (saving) return;
     setSaving(true);
     try {
-      const next = await api.savePreferences({ livePreview: checked });
+      const next = await api.savePreferences({
+        livePreview: settings.livePreview,
+        showMenuBarIcon: settings.showMenuBarIcon,
+        showDockIcon: settings.showDockIcon,
+        ...changes,
+      });
       applyBootstrap(next);
-      toast(checked ? "已开启录音实时预览" : "已关闭录音实时预览", "success");
+      if (successMessage) toast(successMessage, "success");
     } catch (err) {
       toast(errorMessage(err), "error");
     } finally {
@@ -1032,18 +1041,60 @@ function GeneralPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         <div className="settings-card-head">
           <div>
             <h2>录音与预览</h2>
-            <p>只保留一个偏好开关：录音时是否显示本地实时转写预览。</p>
+            <p>控制录音时的实时转写预览。声笺默认使用这台 Mac 的内建麦克风并自动增益，文件保持 16 kHz 单声道（约 1.9 MB/分钟）。</p>
           </div>
         </div>
         <Switch
           checked={settings.livePreview}
-          onChange={(checked) => void toggleLivePreview(checked)}
+          onChange={(checked) =>
+            void savePreference(
+              { livePreview: checked },
+              checked ? "已开启录音实时预览" : "已关闭录音实时预览",
+            )
+          }
           label="录音时显示实时转写预览"
           description="使用本地 Whisper 约每 8 秒预览一段文字；结束后仍会用全量转写覆盖。关闭可降低录音时的 CPU 占用；云端转写始终在结束后开始。"
         />
         <p className="settings-inline-note">
           <Info size={14} aria-hidden="true" />
           外观跟随 macOS 的浅色 / 深色模式与「减弱动态效果」「降低透明度」设置，不单独提供外观开关。
+        </p>
+      </section>
+
+      <section className="settings-card">
+        <div className="settings-card-head">
+          <div>
+            <h2>菜单栏与 Dock</h2>
+            <p>选择声笺是否显示在屏幕顶部的状态栏和底部 Dock 中；切换后立即生效并自动保存。</p>
+          </div>
+        </div>
+        <Switch
+          checked={settings.showMenuBarIcon}
+          onChange={(checked) =>
+            void savePreference(
+              { showMenuBarIcon: checked },
+              checked ? "已显示顶部状态栏图标" : "已隐藏顶部状态栏图标",
+            )
+          }
+          label="在顶部状态栏显示声笺"
+          description="在屏幕顶部菜单栏右侧显示声笺图标，点击可随时显示窗口与开始录音。"
+        />
+        <Switch
+          checked={settings.showDockIcon}
+          onChange={(checked) =>
+            void savePreference(
+              { showDockIcon: checked },
+              checked ? "已在 Dock 中显示声笺" : "已从 Dock 中隐藏声笺",
+            )
+          }
+          label="在 Dock 中显示声笺"
+          description="关闭后声笺不在 Dock 和 ⌘Tab 切换列表中显示，但仍可通过顶部状态栏或快捷键使用。"
+        />
+        <p className="settings-inline-note">
+          <Info size={14} aria-hidden="true" />
+          如果同时隐藏顶部状态栏与 Dock 图标，可按
+          <Kbd accelerator={getShortcut(settings.shortcuts, "global.toggleWindow")} /> 或
+          <Kbd accelerator={getShortcut(settings.shortcuts, "global.toggleRecording")} /> 随时唤出声笺。
         </p>
       </section>
 
@@ -1085,7 +1136,7 @@ function GeneralPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         <div className="about-tags">
           <span>Rust · Tauri 2</span>
           <span>whisper.cpp (whisper-rs)</span>
-          <span>腾讯会议 / 现场 / 导入</span>
+          <span>外部音频 / 内部音频 / 导入</span>
           <span>14 个 Agent 预设 + 命令行 Agent</span>
           <span>本地优先</span>
         </div>

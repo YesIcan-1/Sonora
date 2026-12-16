@@ -92,9 +92,9 @@ try {
     await page.locator(".search-field .search-clear").click();
     record((await page.locator(".recording-card").count()) === 3, "clearing search restores the list");
 
-    await page.getByRole("tab", { name: /腾讯会议/ }).click();
+    await page.getByRole("tab", { name: /内部音频/ }).click();
     await page.waitForTimeout(80);
-    record((await page.locator(".recording-card").count()) === 1, "Tencent Meeting filter yields one recording");
+    record((await page.locator(".recording-card").count()) === 1, "internal audio filter yields one recording");
     await page.getByRole("tab", { name: /全部/ }).click();
     record((await page.locator(".recording-card").count()) === 3, "All filter restores three recordings");
   });
@@ -207,21 +207,32 @@ try {
     record((await page.locator(".recording-card h3").first().innerText()) === "产品周会纪要（已校对）", "renamed title reflected on home card");
   });
 
-  await step("Record: meeting setup, live preview, pause/resume, finish and generate", async () => {
+  await step("Record: source setup, live preview, pause/resume, finish and generate", async () => {
     await page.locator(".new-recording-btn").click();
     await page.waitForSelector(".record-modal");
-    record((await page.getByRole("radio").count()) === 3, "record setup shows 3 source cards");
+    record((await page.getByRole("radio").count()) === 2, "record setup shows 2 source cards (external / internal audio)");
+    const sourceTitles = await page.locator(".source-card-title").allInnerTexts();
+    record(sourceTitles.length === 2 && sourceTitles.includes("外部音频") && sourceTitles.includes("内部音频") && !sourceTitles.some((t) => t.includes("腾讯会议")), "no dedicated Tencent Meeting source card");
     await shot(page, "record-setup-light");
-    await page.getByRole("radio", { name: /腾讯会议/ }).click();
-    record((await page.getByRole("switch", { name: "同时录入我的麦克风" }).count()) === 1, "meeting source reveals mic mix switch");
-    record((await page.locator(".source-card.is-selected .meeting-status").innerText()).includes("已检测到腾讯会议"), "meeting card shows detected status");
-    await shot(page, "record-setup-meeting-light");
+    await page.getByRole("radio", { name: /内部音频/ }).click();
+    const micSwitch = page.getByRole("switch", { name: "同时录入我的麦克风" });
+    record((await micSwitch.count()) === 1, "internal audio reveals microphone mix switch");
+    record((await micSwitch.getAttribute("aria-checked")) === "true", "internal audio mixes microphone by default so the user's speech is captured");
+    record((await page.locator(".source-card.is-selected .meeting-status").innerText()).includes("回环录制"), "internal audio card explains loopback capture");
+    await micSwitch.click();
+    await page.waitForTimeout(120);
+    record((await page.locator(".record-mode-chip").innerText()).includes("仅内部音频"), "turning off mic mix switches chip to internal-only");
+    await micSwitch.click();
+    await page.waitForTimeout(120);
+    record((await page.locator(".record-mode-chip").innerText()).includes("内部音频 + 我的麦克风"), "turning mic mix back on restores mixed mode");
+    await shot(page, "record-setup-internal-light");
     await page.locator("[data-record-primary]").click();
     await page.waitForSelector(".record-live");
     await page.waitForFunction(() => document.querySelector(".record-timer")?.textContent !== "00:00:00", null, { timeout: 5000 });
     await page.waitForTimeout(5600);
     record((await page.locator(".record-live-badge").innerText()).includes("实时预览"), "live badge mentions realtime preview");
-    record((await page.locator(".record-mode-pill").innerText()).includes("腾讯会议"), "recording pill names Tencent Meeting");
+    const pillText = await page.locator(".record-mode-pill").innerText();
+    record(pillText.includes("内部音频") && pillText.includes("含我的麦克风"), "recording pill names internal audio with microphone mix");
     record((await page.locator(".record-live-text p").count()) >= 1, "live preview text appears while recording");
     await shot(page, "record-live-light");
     await page.getByRole("button", { name: "暂停录音" }).click();
@@ -243,7 +254,7 @@ try {
       { timeout: 9000 },
     );
     record((await page.locator(".report-cover").count()) === 1, "new recording reaches generated report in demo");
-    record((await page.locator(".detail-meta .source-badge").innerText()).includes("腾讯会议"), "new recording keeps Tencent Meeting source");
+    record((await page.locator(".detail-meta .source-badge").innerText()).includes("内部音频"), "new recording keeps internal audio source");
     await page.waitForTimeout(250);
     await shot(page, "record-ready-light");
     record((await page.locator(".sidebar-item .sidebar-count").innerText()) === "4", "sidebar count increments to 4");
@@ -348,6 +359,22 @@ try {
     await liveSwitch.click();
     await page.waitForTimeout(250);
     record((await liveSwitch.getAttribute("aria-checked")) === "true", "live preview switch turns back on");
+
+    const barSwitch = page.getByRole("switch", { name: "在顶部状态栏显示声笺" });
+    const dockSwitch = page.getByRole("switch", { name: "在 Dock 中显示声笺" });
+    record((await barSwitch.count()) === 1 && (await dockSwitch.count()) === 1, "settings exposes menu bar and Dock visibility switches");
+    record((await barSwitch.getAttribute("aria-checked")) === "true" && (await dockSwitch.getAttribute("aria-checked")) === "true", "menu bar and Dock visibility default on");
+    await barSwitch.click();
+    await page.waitForFunction(() => document.querySelector(".toast-viewport")?.textContent?.includes("已隐藏顶部状态栏图标"));
+    record((await barSwitch.getAttribute("aria-checked")) === "false", "menu bar visibility switch can be turned off");
+    await dockSwitch.click();
+    await page.waitForFunction(() => document.querySelector(".toast-viewport")?.textContent?.includes("已从 Dock 中隐藏声笺"));
+    record((await dockSwitch.getAttribute("aria-checked")) === "false", "Dock visibility switch can be turned off");
+    await barSwitch.click();
+    await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="在顶部状态栏显示声笺"]')?.getAttribute("aria-checked") === "true");
+    await dockSwitch.click();
+    await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="在 Dock 中显示声笺"]')?.getAttribute("aria-checked") === "true");
+    record((await barSwitch.getAttribute("aria-checked")) === "true" && (await dockSwitch.getAttribute("aria-checked")) === "true", "menu bar and Dock visibility can be restored");
     await main.evaluate((el) => el.scrollTo(0, 0));
     await page.waitForTimeout(150);
     await shot(page, "settings-general-light");

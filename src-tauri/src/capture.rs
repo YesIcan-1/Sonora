@@ -4,9 +4,9 @@ use crate::models::{
 };
 use crate::transcribe;
 use capture_system_or_process_audio::{
-    request, CapabilityError, CaptureManager, CaptureTarget, Channel, DefaultDeviceMode, Discovery,
-    DitherMode, Format, Layout, MixerConfig, OnRootExit, OutputConverterConfig, ProcessScope,
-    ReadError, SampleType, Stop,
+    discover_query, request, CapabilityError, CaptureManager, CaptureTarget, Channel,
+    DefaultDeviceMode, Discovery, DiscoveryQuery, DitherMode, Format, Layout, MixerConfig,
+    OnRootExit, OutputConverterConfig, PlatformOs, ProcessScope, ReadError, SampleType, Stop,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,6 +45,63 @@ struct TargetPlan {
     display_name: String,
     includes_system_audio: bool,
     includes_microphone: bool,
+    enhance_microphone: bool,
+}
+
+enum ReaderMessage {
+    Block(Vec<i16>),
+    Error(String),
+}
+
+/// Extra lift applied to the microphone track when mixing with internal audio.
+const MIX_MIC_GAIN: f32 = 1.4;
+/// 100 ms of 16 kHz mono PCM.
+const BLOCK_FRAMES: usize = (SAMPLE_RATE / 10) as usize;
+
+fn is_builtin_microphone_identity(id: &str, name: &str) -> bool {
+    let id_lower = id.trim().to_ascii_lowercase();
+    if id_lower == "builtinmicrophonedevice" || id_lower.contains("builtinmicrophone") {
+        return true;
+    }
+    if id_lower.contains("aggregate")
+        || id_lower.contains("private")
+        || id_lower.contains("blackhole")
+        || id_lower.contains("virtual")
+        || id_lower.contains("loopback")
+    {
+        return false;
+    }
+    let name_lower = name.to_lowercase();
+    [
+        "macbook",
+        "imac",
+        "mac mini",
+        "mac studio",
+        "mac pro",
+        "built-in",
+        "builtin",
+        "内建",
+        "内置",
+    ]
+    .iter()
+    .any(|keyword| name_lower.contains(keyword))
+}
+
+/// Prefers the Mac's built-in microphone array when available (better voice pickup than
+/// Bluetooth/continuity mics, and uses the machine's own mic as requested); falls back to the
+/// system default input device following OS switches.
+fn preferred_microphone_target() -> CaptureTarget {
+    let discovered = discover_query(&DiscoveryQuery::input_devices_for_os(PlatformOs::current()))
+        .ok()
+        .and_then(|catalog| {
+            catalog.input_devices.into_iter().find(|target| {
+                is_builtin_microphone_identity(
+                    target.device_id().map(|s| s.as_ref()).unwrap_or(""),
+                    target.name().map(|s| s.as_ref()).unwrap_or(""),
+                )
+            })
+        });
+    discovered.unwrap_or_else(|| CaptureTarget::microphone(DefaultDeviceMode::Follow))
 }
 
 pub fn find_tencent_meeting_target() -> Result<CaptureTarget, String> {
@@ -74,22 +131,23 @@ pub fn detect_tencent_meeting() -> MeetingStatus {
             running: false,
             app_name: "腾讯会议".into(),
             bundle_id: "com.tencent.meeting".into(),
-            message: Some("未检测到正在运行的腾讯会议。开始录音时可改用系统声音录制。".into()),
+            message: Some("未检测到正在运行的腾讯会议。内部音频会直接录制整台电脑的声音。".into()),
         },
     }
 }
 
 fn plan_targets(source: &SourceKind, include_mic: bool) -> AppResult<TargetPlan> {
-    let mic = || CaptureTarget::microphone(DefaultDeviceMode::Follow);
     match source {
         SourceKind::Microphone => Ok(TargetPlan {
-            targets: vec![mic()],
+            targets: vec![preferred_microphone_target()],
             effective_source: SourceKind::Microphone,
-            display_name: "现场录音".into(),
+            display_name: "外部音频".into(),
             includes_system_audio: false,
             includes_microphone: true,
+            enhance_microphone: true,
         }),
         SourceKind::TencentMeeting => {
+            // Legacy source kept for compatibility; new recordings use internal audio capture.
             let mut targets = Vec::new();
             let meeting = find_tencent_meeting_target();
             let (meeting_found, display_name) = match meeting {
@@ -99,11 +157,11 @@ fn plan_targets(source: &SourceKind, include_mic: bool) -> AppResult<TargetPlan>
                 }
                 Err(_) => {
                     targets.push(CaptureTarget::default_output(DefaultDeviceMode::Follow));
-                    (false, "系统声音（未检测到腾讯会议）".to_string())
+                    (false, "内部音频".to_string())
                 }
             };
             if include_mic {
-                targets.push(mic());
+                targets.push(preferred_microphone_target());
             }
             Ok(TargetPlan {
                 targets,
@@ -115,19 +173,21 @@ fn plan_targets(source: &SourceKind, include_mic: bool) -> AppResult<TargetPlan>
                 display_name,
                 includes_system_audio: true,
                 includes_microphone: include_mic,
+                enhance_microphone: false,
             })
         }
         SourceKind::System => {
             let mut targets = vec![CaptureTarget::default_output(DefaultDeviceMode::Follow)];
             if include_mic {
-                targets.push(mic());
+                targets.push(preferred_microphone_target());
             }
             Ok(TargetPlan {
                 targets,
                 effective_source: SourceKind::System,
-                display_name: "系统声音".into(),
+                display_name: "内部音频".into(),
                 includes_system_audio: true,
                 includes_microphone: include_mic,
+                enhance_microphone: false,
             })
         }
         SourceKind::Import => Err("导入文件不需要启动录音采集。".into()),
@@ -143,13 +203,13 @@ fn map_capture_error(err: &CapabilityError) -> String {
             "当前系统版本不支持该采集方式（需要 {}.{}.{}，当前 {}.{}.{}）。请升级 macOS 或改用其他录音来源。",
             required.0, required.1, required.2, observed.0, observed.1, observed.2
         ),
-        CapabilityError::UnsupportedScope | CapabilityError::UnsupportedTargetKind | CapabilityError::TargetNotShareableApplication => "当前系统不支持这种采集方式，请尝试「现场录音」或「系统声音」。".into(),
+        CapabilityError::UnsupportedScope | CapabilityError::UnsupportedTargetKind | CapabilityError::TargetNotShareableApplication => "当前系统不支持这种采集方式，请尝试「外部音频」或「内部音频」。".into(),
         CapabilityError::UnsupportedFormat => "音频设备返回了不受支持的格式，请更换输入或输出设备后重试。".into(),
         other => format!("无法开始采集音频：{other:?}"),
     }
 }
 
-fn open_manager(plan: &TargetPlan) -> AppResult<CaptureManager> {
+fn open_manager(target: &CaptureTarget) -> AppResult<CaptureManager> {
     let mono = Format::new(
         SampleType::I16,
         capture_system_or_process_audio::ByteOrder::Little,
@@ -158,7 +218,8 @@ fn open_manager(plan: &TargetPlan) -> AppResult<CaptureManager> {
         Layout::Known(Arc::from([Channel::Mono])),
     )
     .map_err(|e| format!("无法配置音频输出格式：{e:?}"))?;
-    let request = request(plan.targets.clone())
+    // Each source is opened as its own single-target capture session and mixed in software below.
+    let request = request(vec![target.clone()])
         .with_mixer_config(MixerConfig {
             silence_on_idle: true,
             ..MixerConfig::default()
@@ -245,6 +306,54 @@ pub fn start_capture_thread(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn spawn_capture_reader(
+    mut manager: CaptureManager,
+    tx: SyncSender<ReaderMessage>,
+    stop: Arc<AtomicBool>,
+    reader_stop: Arc<AtomicBool>,
+) -> JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("sonora-audio-reader".into())
+        .spawn(move || {
+            while !stop.load(Ordering::Relaxed) && !reader_stop.load(Ordering::Relaxed) {
+                match manager.read(BLOCK_FRAMES, Duration::from_millis(150)) {
+                    Ok(result) => {
+                        if result.frames == 0 {
+                            continue;
+                        }
+                        let mut bytes: Vec<u8> = Vec::with_capacity(
+                            result.frames.min(BLOCK_FRAMES * 4) * BYTES_PER_FRAME,
+                        );
+                        for chunk in &result.chunks {
+                            bytes.extend_from_slice(chunk.bytes());
+                        }
+                        let aligned = bytes.len() - (bytes.len() % BYTES_PER_FRAME);
+                        let samples: Vec<i16> = bytes[..aligned]
+                            .chunks_exact(2)
+                            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+                            .collect();
+                        if tx.send(ReaderMessage::Block(samples)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        if !stop.load(Ordering::Relaxed) && !reader_stop.load(Ordering::Relaxed) {
+                            let _ = tx.send(ReaderMessage::Error(format!(
+                                "采集音频时出错：{}",
+                                read_error_message(&err)
+                            )));
+                        }
+                        break;
+                    }
+                }
+            }
+            manager.stop(Stop::Drain);
+            let _ = manager.wait_cleanup(Duration::from_secs(2));
+        })
+        .unwrap_or_else(|_| std::thread::spawn(|| {}))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_capture_loop(
     app: AppHandle,
     plan: TargetPlan,
@@ -258,27 +367,50 @@ fn run_capture_loop(
     live_abort: Arc<AtomicBool>,
     ready_tx: SyncSender<AppResult<RecordingStartInfo>>,
 ) -> AppResult<CaptureLoopResult> {
-    let mut manager = match open_manager(&plan) {
-        Ok(manager) => manager,
-        Err(err) => {
+    // Open each target independently. macOS process taps and HAL microphone streams could not be
+    // combined reliably by the capture library's own multi-input mixer on this system
+    // (ServerUnavailable), so internal audio and microphone are read separately and mixed here.
+    let mut managers: Vec<CaptureManager> = Vec::with_capacity(plan.targets.len());
+    for target in &plan.targets {
+        match open_manager(target) {
+            Ok(manager) => managers.push(manager),
+            Err(err) => {
+                for mut opened in managers {
+                    opened.stop(Stop::Abort);
+                    let _ = opened.wait_cleanup(Duration::from_secs(1));
+                }
+                let _ = ready_tx.send(Err(err.clone()));
+                return Err(err);
+            }
+        }
+    }
+    if managers.is_empty() {
+        let err = "没有可用的音频采集目标。".to_string();
+        let _ = ready_tx.send(Err(err.clone()));
+        return Err(err);
+    }
+    for manager in &managers {
+        let format = manager
+            .output_format()
+            .cloned()
+            .ok_or_else(|| "录音会话没有可用的输出格式。".to_string())?;
+        if format.rate() != SAMPLE_RATE
+            || format.channels() != 1
+            || format.sample() != SampleType::I16
+        {
+            let err = format!(
+                "录音输出格式异常（{} Hz / {} 声道 / {:?}），已停止录音。",
+                format.rate(),
+                format.channels(),
+                format.sample()
+            );
+            for mut opened in managers {
+                opened.stop(Stop::Abort);
+                let _ = opened.wait_cleanup(Duration::from_secs(1));
+            }
             let _ = ready_tx.send(Err(err.clone()));
             return Err(err);
         }
-    };
-    let format = manager
-        .output_format()
-        .cloned()
-        .ok_or_else(|| "录音会话没有可用的输出格式。".to_string())?;
-    if format.rate() != SAMPLE_RATE || format.channels() != 1 || format.sample() != SampleType::I16
-    {
-        let err = format!(
-            "录音输出格式异常（{} Hz / {} 声道 / {:?}），已停止录音。",
-            format.rate(),
-            format.channels(),
-            format.sample()
-        );
-        let _ = ready_tx.send(Err(err.clone()));
-        return Err(err);
     }
     if let Some(parent) = wav_path.parent() {
         if let Err(e) = std::fs::create_dir_all(parent) {
@@ -290,6 +422,10 @@ fn run_capture_loop(
     let mut writer = match WavStreamWriter::create(&wav_path) {
         Ok(writer) => writer,
         Err(err) => {
+            for mut opened in managers {
+                opened.stop(Stop::Abort);
+                let _ = opened.wait_cleanup(Duration::from_secs(1));
+            }
             let _ = ready_tx.send(Err(err.clone()));
             return Err(err);
         }
@@ -308,10 +444,23 @@ fn run_capture_loop(
         }));
     }
 
+    let reader_stop = Arc::new(AtomicBool::new(false));
+    let mut readers: Vec<JoinHandle<()>> = Vec::new();
+    let mut receivers: Vec<mpsc::Receiver<ReaderMessage>> = Vec::new();
+    for manager in managers.drain(..) {
+        let (tx, rx) = mpsc::sync_channel::<ReaderMessage>(8);
+        let handle = spawn_capture_reader(manager, tx, stop.clone(), reader_stop.clone());
+        readers.push(handle);
+        receivers.push(rx);
+    }
+
     if ready_tx.send(Ok(info)).is_err() {
         // Frontend gave up waiting; clean up immediately.
-        manager.stop(Stop::Abort);
-        let _ = manager.wait_cleanup(Duration::from_secs(1));
+        reader_stop.store(true, Ordering::Relaxed);
+        receivers.clear();
+        for handle in readers {
+            let _ = handle.join();
+        }
         let _ = writer.finalize();
         return Ok(CaptureLoopResult {
             frames: 0,
@@ -321,40 +470,80 @@ fn run_capture_loop(
         });
     }
 
-    let frames_per_read = (SAMPLE_RATE / 10) as usize; // 100 ms
+    let dual = receivers.len() > 1;
+    let primary_rx = receivers.remove(0);
+    let mic_rx = if dual {
+        Some(receivers.remove(0))
+    } else {
+        None
+    };
+    let mut mic_available = dual;
+
     let mut capture_error: Option<String> = None;
     let mut smoothed_level = 0.0f32;
     let mut last_tick = Instant::now();
+    let mut mic_enhancer = audio::MicEnhancer::new();
 
     while !stop.load(Ordering::Relaxed) {
-        let result = match manager.read(frames_per_read, Duration::from_millis(150)) {
-            Ok(result) => result,
-            Err(err) => {
+        let mut block: Option<Vec<i16>> = None;
+        match primary_rx.recv_timeout(Duration::from_millis(350)) {
+            Ok(ReaderMessage::Block(samples)) => {
+                if let (Some(rx), true) = (mic_rx.as_ref(), mic_available) {
+                    let mic_samples = match rx.recv_timeout(Duration::from_millis(140)) {
+                        Ok(ReaderMessage::Block(samples)) => Some(samples),
+                        Ok(ReaderMessage::Error(message)) => {
+                            if capture_error.is_none() {
+                                capture_error = Some(message);
+                            }
+                            mic_available = false;
+                            None
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => None,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            mic_available = false;
+                            None
+                        }
+                    };
+                    let combined = audio::mix_pcm_i16(
+                        &samples,
+                        mic_samples.as_deref().unwrap_or(&[]),
+                        MIX_MIC_GAIN,
+                    );
+                    block = Some(combined);
+                } else {
+                    block = Some(samples);
+                }
+            }
+            Ok(ReaderMessage::Error(message)) => {
                 if !stop.load(Ordering::Relaxed) {
-                    capture_error = Some(format!("采集音频时出错：{}", read_error_message(&err)));
+                    capture_error = Some(message);
                 }
                 break;
             }
-        };
-        let is_paused = paused.load(Ordering::Relaxed);
-
-        let mut bytes: Vec<u8> = Vec::new();
-        if result.frames > 0 && !is_paused && !discard.load(Ordering::Relaxed) {
-            bytes.reserve(result.frames.min(frames_per_read * 4) * BYTES_PER_FRAME);
-            for chunk in &result.chunks {
-                bytes.extend_from_slice(chunk.bytes());
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if !stop.load(Ordering::Relaxed) && capture_error.is_none() {
+                    capture_error = Some("音频采集意外中断，已保存可用的部分。".into());
+                }
+                break;
             }
-            if !bytes.is_empty() {
-                let aligned = bytes.len() - (bytes.len() % BYTES_PER_FRAME);
-                bytes.truncate(aligned);
+        }
+
+        let is_paused = paused.load(Ordering::Relaxed);
+        if let Some(samples) = block {
+            if !is_paused && !discard.load(Ordering::Relaxed) {
+                let mut samples = samples;
+                if plan.enhance_microphone {
+                    mic_enhancer.process_i16(&mut samples);
+                }
+                let mut bytes = Vec::with_capacity(samples.len() * BYTES_PER_FRAME);
+                for sample in &samples {
+                    bytes.extend_from_slice(&sample.to_le_bytes());
+                }
                 if let Err(err) = writer.write_pcm_bytes(&bytes) {
                     capture_error = Some(err);
                     break;
                 }
-                let samples: Vec<i16> = bytes
-                    .chunks_exact(2)
-                    .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
-                    .collect();
                 let level = audio::visual_level_from_i16(&samples);
                 smoothed_level = smoothed_level * 0.45 + level * 0.55;
                 if let Some(tx) = live_tx.as_ref() {
@@ -380,15 +569,16 @@ fn run_capture_loop(
             );
             last_tick = Instant::now();
         }
-        if bytes.is_empty() {
-            // `read` blocks up to 150ms; this also keeps the loop responsive when idle.
-        }
     }
 
+    reader_stop.store(true, Ordering::Relaxed);
+    drop(primary_rx);
+    drop(mic_rx);
+    for handle in readers {
+        let _ = handle.join();
+    }
     live_abort.store(true, Ordering::Relaxed);
     drop(live_tx);
-    manager.stop(Stop::Drain);
-    let _ = manager.wait_cleanup(Duration::from_secs(2));
     let discarded = discard.load(Ordering::Relaxed);
     let frames = writer.finalize()?;
     if let Some(handle) = live_handle {
@@ -470,6 +660,7 @@ mod tests {
         assert_eq!(plan.effective_source, SourceKind::Microphone);
         assert!(plan.includes_microphone);
         assert!(!plan.includes_system_audio);
+        assert!(plan.enhance_microphone);
     }
 
     #[test]
@@ -479,6 +670,10 @@ mod tests {
         assert_eq!(plan.effective_source, SourceKind::System);
         assert!(plan.includes_system_audio);
         assert!(plan.includes_microphone);
+        assert!(!plan.enhance_microphone);
+        let solo = plan_targets(&SourceKind::System, false).unwrap();
+        assert_eq!(solo.targets.len(), 1);
+        assert!(!solo.includes_microphone);
     }
 
     #[test]
@@ -491,5 +686,31 @@ mod tests {
         let msg = map_capture_error(&CapabilityError::PermissionDenied);
         assert!(msg.contains("系统设置"));
         assert!(msg.contains("麦克风"));
+    }
+
+    #[test]
+    fn detects_builtin_microphone_identities() {
+        assert!(is_builtin_microphone_identity(
+            "BuiltInMicrophoneDevice",
+            "MacBook Pro麦克风"
+        ));
+        assert!(is_builtin_microphone_identity("", "MacBook Pro Microphone"));
+        assert!(is_builtin_microphone_identity("", "内建麦克风"));
+        assert!(!is_builtin_microphone_identity(
+            "WkkkkksiPhone",
+            "Wkkkkk's iPhone麦克风"
+        ));
+        assert!(!is_builtin_microphone_identity(
+            "MiRemoteV",
+            "MiRemoteV 2ch"
+        ));
+        assert!(!is_builtin_microphone_identity(
+            "CADefaultDeviceAggregate-1",
+            "MacBook Pro麦克风"
+        ));
+        assert!(!is_builtin_microphone_identity(
+            "BlackHole2ch",
+            "BlackHole 2ch"
+        ));
     }
 }

@@ -189,6 +189,8 @@ function buildSeedState(): DemoState {
     defaultTemplate: "meeting",
     livePreview: true,
     lastSource: "microphone",
+    showMenuBarIcon: true,
+    showDockIcon: true,
   };
   const state: DemoState = {
     settings,
@@ -231,7 +233,7 @@ function buildSeedState(): DemoState {
   const q3Summary: RecordingSummary = {
     id: "demo-q3-review",
     title: "Q3 路线图评审：先发布搜索改版",
-    source: "tencent_meeting",
+    source: "system",
     createdAt: nowMinus(58 * 60 * 1000),
     durationMs: 2712000,
     status: "ready",
@@ -567,8 +569,8 @@ const SYSTEM_SCRIPT = [
 
 function sourceDisplay(source: SourceKind): string {
   if (source === "tencent_meeting") return "腾讯会议";
-  if (source === "microphone") return "现场录音";
-  if (source === "system") return "系统声音";
+  if (source === "microphone") return "外部音频";
+  if (source === "system") return "内部音频";
   return "导入文件";
 }
 
@@ -706,7 +708,7 @@ function createRecordingFromSession(current: DemoSession): RecordingSummary {
   const info = current.info;
   const now = new Date();
   const id = `demo-rec-${Date.now()}-${idCounter++}`;
-  const titlePrefix = info.source === "tencent_meeting" ? "腾讯会议" : info.source === "microphone" ? "现场录音" : "系统声音";
+  const titlePrefix = info.source === "tencent_meeting" ? "腾讯会议" : info.source === "microphone" ? "外部音频" : "内部音频";
   const title = `${titlePrefix} · ${shortLocalNow(now)}`;
   const summary: RecordingSummary = {
     id,
@@ -1059,6 +1061,8 @@ export const demoApi = {
   async savePreferences(payload: SavePreferencesPayload): Promise<Bootstrap> {
     await delay(60);
     state.settings.livePreview = payload.livePreview;
+    state.settings.showMenuBarIcon = payload.showMenuBarIcon;
+    state.settings.showDockIcon = payload.showDockIcon;
     return snapshot();
   },
 

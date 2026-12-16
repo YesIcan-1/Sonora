@@ -49,6 +49,11 @@ pub fn run() {
             menu::apply_menu(app.handle(), &version, &settings.shortcuts, false)
                 .map_err(|e| setup_error(format!("无法创建应用菜单：{e}")))?;
             menu::create_tray(app.handle()).map_err(setup_error)?;
+            menu::apply_visibility(
+                app.handle(),
+                settings.show_menu_bar_icon,
+                settings.show_dock_icon,
+            );
             shortcuts::apply_global_shortcuts(app.handle(), &state, &settings.shortcuts)
                 .map_err(setup_error)?;
             mini::spawn_monitor(app.handle().clone(), state.clone());

@@ -20,9 +20,9 @@ pub enum SourceKind {
 impl SourceKind {
     pub fn label(&self) -> &'static str {
         match self {
-            SourceKind::Microphone => "现场录音",
+            SourceKind::Microphone => "外部音频",
             SourceKind::TencentMeeting => "腾讯会议",
-            SourceKind::System => "系统声音",
+            SourceKind::System => "内部音频",
             SourceKind::Import => "导入文件",
         }
     }

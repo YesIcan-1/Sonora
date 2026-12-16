@@ -39,9 +39,9 @@ export function formatByteSize(bytes: number): string {
 }
 
 export const SOURCE_LABEL: Record<SourceKind, string> = {
-  microphone: "现场录音",
+  microphone: "外部音频",
   tencent_meeting: "腾讯会议",
-  system: "系统声音",
+  system: "内部音频",
   import: "导入文件",
 };
 
@@ -159,9 +159,9 @@ export function miniWave(seed: string, count = 14, min = 0.2, max = 1): number[]
 
 export function sourceDescription(source: SourceKind): string {
   switch (source) {
-    case "microphone": return "用麦克风记录当面交谈、灵感或课程";
+    case "microphone": return "用这台 Mac 的内建麦克风录制现场谈话、课程或你的发言";
     case "tencent_meeting": return "采集腾讯会议的声音，可同时录入你的麦克风";
-    case "system": return "录制电脑里正在播放的任何声音";
+    case "system": return "录制腾讯会议、腾讯视频、网课等电脑里播放的声音，可同时录入你的麦克风";
     case "import": return "从本地音频或视频文件生成纪要";
   }
 }

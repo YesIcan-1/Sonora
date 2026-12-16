@@ -160,6 +160,8 @@ export interface AppSettings {
   defaultTemplate: string;
   livePreview: boolean;
   lastSource: SourceKind;
+  showMenuBarIcon: boolean;
+  showDockIcon: boolean;
 }
 
 export interface ModelInfo {
@@ -282,6 +284,8 @@ export interface SaveShortcutsPayload {
 
 export interface SavePreferencesPayload {
   livePreview: boolean;
+  showMenuBarIcon: boolean;
+  showDockIcon: boolean;
 }
 
 export interface AppEvents {

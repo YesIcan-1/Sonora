@@ -697,9 +697,9 @@ async fn run_summarize(
 /// Convenience for callers that only need the title/label fields from a source kind.
 pub fn default_title(source: &SourceKind, created_at_local: &str) -> String {
     match source {
-        SourceKind::Microphone => format!("现场录音 · {created_at_local}"),
+        SourceKind::Microphone => format!("外部音频 · {created_at_local}"),
         SourceKind::TencentMeeting => format!("腾讯会议 · {created_at_local}"),
-        SourceKind::System => format!("系统声音 · {created_at_local}"),
+        SourceKind::System => format!("内部音频 · {created_at_local}"),
         SourceKind::Import => "导入音频".to_string(),
     }
 }

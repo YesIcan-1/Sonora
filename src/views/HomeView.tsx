@@ -35,17 +35,18 @@ import {
   WaveMark,
 } from "../components/ui";
 
-type FilterValue = "all" | "tencent_meeting" | "microphone" | "import";
+type FilterValue = "all" | "microphone" | "system" | "import";
 
 const FILTERS: { value: FilterValue; label: string }[] = [
   { value: "all", label: "全部" },
-  { value: "tencent_meeting", label: "腾讯会议" },
-  { value: "microphone", label: "现场录音" },
+  { value: "microphone", label: "外部音频" },
+  { value: "system", label: "内部音频" },
   { value: "import", label: "导入文件" },
 ];
 
 function matchesFilter(record: RecordingSummary, filter: FilterValue): boolean {
   if (filter === "all") return true;
+  if (filter === "system") return record.source === "system" || record.source === "tencent_meeting";
   return record.source === filter;
 }
 
@@ -94,10 +95,10 @@ export default function HomeView() {
   const importShortcut = getShortcut(shortcuts, "app.importAudio");
 
   const counts = useMemo(() => {
-    const base: Record<FilterValue, number> = { all: recordings.length, tencent_meeting: 0, microphone: 0, import: 0 };
+    const base: Record<FilterValue, number> = { all: recordings.length, microphone: 0, system: 0, import: 0 };
     recordings.forEach((r) => {
-      if (r.source === "tencent_meeting") base.tencent_meeting += 1;
-      else if (r.source === "microphone") base.microphone += 1;
+      if (r.source === "microphone") base.microphone += 1;
+      else if (r.source === "system" || r.source === "tencent_meeting") base.system += 1;
       else if (r.source === "import") base.import += 1;
     });
     return base;
@@ -279,7 +280,7 @@ export default function HomeView() {
           <section className="empty-state">
             <EmptyWaveArt />
             <h2>还没有纪要</h2>
-            <p>录一段腾讯会议或现场谈话，或者导入已有录音。<br />声笺会在本机转写，再交给你的 Agent 整理成可直接阅读的纪要。</p>
+            <p>录一段外部谈话或电脑内部声音（腾讯会议、网课等），或者导入已有录音。<br />声笺会在本机转写，再交给你的 Agent 整理成可直接阅读的纪要。</p>
             <div className="empty-actions">
               <button type="button" className="btn btn-primary" onClick={() => openRecorder()}>开始录音</button>
               <button type="button" className="btn btn-secondary" onClick={handleImport}><Upload size={15} aria-hidden="true" />导入音频</button>

@@ -171,6 +171,111 @@ fn rms_of_i16(samples: &[i16]) -> f32 {
     (sum / samples.len() as f32).sqrt()
 }
 
+const MIC_TARGET_RMS: f32 = 0.085;
+const MIC_MAX_GAIN: f32 = 3.2;
+const MIC_HP_ALPHA: f32 = 0.97;
+
+fn soft_limit(x: f32) -> f32 {
+    const THRESHOLD: f32 = 0.92;
+    let abs = x.abs();
+    if abs <= THRESHOLD {
+        x
+    } else {
+        let span = 1.0 - THRESHOLD;
+        x.signum() * (THRESHOLD + span * ((abs - THRESHOLD) / span).tanh())
+    }
+}
+
+/// Gentle output-stage limiter for mixed tracks; guarantees samples never wrap or clip harshly.
+#[cfg(test)]
+pub fn apply_soft_limiter_i16(samples: &mut [i16]) {
+    for sample in samples.iter_mut() {
+        let value = soft_limit(*sample as f32 / 32768.0);
+        *sample = (value.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+    }
+}
+
+/// Mixes internal-audio PCM with microphone PCM (linear gain applied to mic, soft-limited),
+/// returning a track as long as the longer input. Block lengths differ, so missing samples are
+/// padded with silence to keep timing aligned without shifting either source.
+pub fn mix_pcm_i16(primary: &[i16], microphone: &[i16], mic_gain: f32) -> Vec<i16> {
+    let len = primary.len().max(microphone.len());
+    let mut out = Vec::with_capacity(len);
+    for index in 0..len {
+        let p = primary
+            .get(index)
+            .map(|&s| s as f32 / 32768.0)
+            .unwrap_or(0.0);
+        let m = microphone
+            .get(index)
+            .map(|&s| s as f32 / 32768.0)
+            .unwrap_or(0.0)
+            * mic_gain.max(0.0);
+        let mixed = soft_limit(p + m);
+        out.push((mixed.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+    }
+    out
+}
+
+/// Speech-focused enhancement applied to external (microphone-only) recordings:
+/// removes DC/rumble below ~80 Hz, lifts quiet speech toward a comfortable level with slow
+/// attack / fast release, and soft-limits peaks. The output stays 16 kHz mono PCM16 so file
+/// size is unchanged while quiet built-in microphone input sounds fuller and clearer.
+pub struct MicEnhancer {
+    hp_prev_in: f32,
+    hp_prev_out: f32,
+    gain: f32,
+    scratch: Vec<f32>,
+}
+
+impl Default for MicEnhancer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MicEnhancer {
+    pub fn new() -> Self {
+        Self {
+            hp_prev_in: 0.0,
+            hp_prev_out: 0.0,
+            gain: 1.0,
+            scratch: Vec::new(),
+        }
+    }
+
+    pub fn process_i16(&mut self, samples: &mut [i16]) {
+        if samples.is_empty() {
+            return;
+        }
+        self.scratch.clear();
+        self.scratch.reserve(samples.len());
+        let mut sum_sq = 0.0f32;
+        for &sample in samples.iter() {
+            let x = sample as f32 / 32768.0;
+            // One-pole high-pass (~76 Hz at 16 kHz): removes DC offset and low-frequency rumble.
+            let y = MIC_HP_ALPHA * (self.hp_prev_out + x - self.hp_prev_in);
+            self.hp_prev_in = x;
+            self.hp_prev_out = y;
+            self.scratch.push(y);
+            sum_sq += y * y;
+        }
+        let rms = (sum_sq / samples.len() as f32).sqrt();
+        let target_gain = if rms < 0.0015 {
+            1.0
+        } else {
+            (MIC_TARGET_RMS / rms).clamp(1.0, MIC_MAX_GAIN)
+        };
+        // Lower gain quickly when speech gets loud; raise it gently to avoid pumping.
+        let coeff = if target_gain < self.gain { 0.45 } else { 0.12 };
+        self.gain += (target_gain - self.gain) * coeff;
+        for (dst, &y) in samples.iter_mut().zip(self.scratch.iter()) {
+            let limited = soft_limit(y * self.gain);
+            *dst = (limited.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        }
+    }
+}
+
 /// RMS level (0..1) converted to a visual level that is lively for quiet speech too.
 pub fn visual_level_from_i16(samples: &[i16]) -> f32 {
     let rms = rms_of_i16(samples);
@@ -375,5 +480,98 @@ mod tests {
         assert_eq!(read_wav_mono_16k(&dst).unwrap().len(), 8000);
         let _ = fs::remove_file(src);
         let _ = fs::remove_file(dst);
+    }
+
+    #[test]
+    fn mic_enhancer_lifts_quiet_speech_and_limits_peaks() {
+        let sine = |amplitude: f32, len: usize| -> Vec<i16> {
+            (0..len)
+                .map(|i| {
+                    let t = i as f32 / 16000.0;
+                    ((t * 440.0 * std::f32::consts::TAU).sin() * amplitude * 32767.0) as i16
+                })
+                .collect()
+        };
+        let input_rms = |samples: &[i16]| -> f32 {
+            let sum: f32 = samples
+                .iter()
+                .map(|&value| {
+                    let v = value as f32 / 32768.0;
+                    v * v
+                })
+                .sum();
+            (sum / samples.len() as f32).sqrt()
+        };
+
+        let mut enhancer = MicEnhancer::new();
+        let quiet = sine(0.02, 1600);
+        let quiet_rms_before = input_rms(&quiet);
+        let mut processed = vec![0i16; quiet.len()];
+        for _ in 0..24 {
+            processed.copy_from_slice(&quiet);
+            enhancer.process_i16(&mut processed);
+        }
+        let quiet_rms_after = input_rms(&processed);
+        assert!(enhancer.gain > 2.0, "gain={}", enhancer.gain);
+        assert!(
+            quiet_rms_after > quiet_rms_before * 2.0,
+            "expected lift: before={quiet_rms_before} after={quiet_rms_after}"
+        );
+        assert!(quiet_rms_after < 0.12);
+
+        let loud = sine(0.99, 1600);
+        let mut loud_processed = loud.clone();
+        for _ in 0..4 {
+            loud_processed.copy_from_slice(&loud);
+            enhancer.process_i16(&mut loud_processed);
+        }
+        let peak = loud_processed
+            .iter()
+            .map(|v| (*v as i32).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(peak <= 32767);
+        assert!((loud_processed[10] as i32).signum() == (loud[10] as i32).signum());
+    }
+
+    #[test]
+    fn mic_enhancer_removes_dc_offset_and_soft_limiter_stays_bounded() {
+        let mut enhancer = MicEnhancer::new();
+        let mut samples = vec![8192i16; 1600];
+        for _ in 0..8 {
+            samples.fill(8192);
+            enhancer.process_i16(&mut samples);
+        }
+        let tail_peak = samples[1200..]
+            .iter()
+            .map(|v| (*v as i32).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(tail_peak < 400, "tail_peak={tail_peak}");
+
+        let mut extreme = [i16::MAX, i16::MIN, 24000, -24000];
+        apply_soft_limiter_i16(&mut extreme);
+        assert!(extreme[0] > 30000 && extreme[1] < -30000);
+        assert!(extreme[2] > 0 && extreme[3] < 0);
+        assert!(extreme[0] < i16::MAX && extreme[1] > i16::MIN);
+    }
+
+    #[test]
+    fn mixes_internal_audio_with_lifted_microphone_and_limits_clipping() {
+        let primary = [8000i16, -8000, 0, 0];
+        let mic = [4000i16, 4000, 16000, -16000];
+        let mixed = mix_pcm_i16(&primary, &mic, 1.4);
+        assert_eq!(mixed.len(), 4);
+        // 8000/32768 + 1.4*4000/32768 ~= 0.415 -> ~13600
+        assert!(mixed[0] > 13000 && mixed[0] < 14000);
+        // -8000/32768 + 1.4*4000/32768 ~= -0.073 -> ~-2400 (both sources kept, mic lifted)
+        assert!(mixed[1] < -2000 && mixed[1] > -2800);
+        assert!(mixed[2] > 20000);
+        assert!(mixed[3] < -20000);
+        let loud = mix_pcm_i16(&[32767i16; 4], &[32767i16; 4], 1.4);
+        assert!(loud.iter().all(|&v| v >= 30000));
+        let padded = mix_pcm_i16(&[1000i16; 3], &[], 1.4);
+        assert_eq!(padded.len(), 3);
+        assert!(padded.iter().all(|&v| v > 0));
     }
 }

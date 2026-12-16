@@ -31,9 +31,9 @@ interface Tick {
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 const SOURCE_FALLBACK: Record<SourceKind, string> = {
-  microphone: "现场录音",
+  microphone: "外部音频",
   tencent_meeting: "腾讯会议",
-  system: "系统声音",
+  system: "内部音频",
   import: "导入文件",
 };
 

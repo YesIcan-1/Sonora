@@ -943,6 +943,10 @@ pub fn set_shortcut_capture(
 #[serde(rename_all = "camelCase")]
 pub struct SavePreferencesPayload {
     pub live_preview: bool,
+    #[serde(default)]
+    pub show_menu_bar_icon: Option<bool>,
+    #[serde(default)]
+    pub show_dock_icon: Option<bool>,
 }
 
 #[tauri::command]
@@ -954,7 +958,16 @@ pub async fn save_preferences(
     let state = state.inner().clone();
     let mut next = state.settings_snapshot();
     next.live_preview = payload.live_preview;
+    if let Some(show) = payload.show_menu_bar_icon {
+        next.show_menu_bar_icon = show;
+    }
+    if let Some(show) = payload.show_dock_icon {
+        next.show_dock_icon = show;
+    }
+    let show_menu_bar_icon = next.show_menu_bar_icon;
+    let show_dock_icon = next.show_dock_icon;
     state.replace_settings(next)?;
+    crate::menu::apply_visibility(&app, show_menu_bar_icon, show_dock_icon);
     Ok(build_bootstrap(&app, &state).await)
 }
 

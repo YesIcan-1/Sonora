@@ -273,6 +273,30 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) {
     }
 }
 
+/// Applies the user's top status bar (tray icon) and Dock visibility preferences.
+pub fn apply_visibility(app: &AppHandle, show_menu_bar_icon: bool, show_dock_icon: bool) {
+    if let Some(tray) = app.tray_by_id("sonora-tray") {
+        if let Err(err) = tray.set_visible(show_menu_bar_icon) {
+            eprintln!("[sonora] failed to update tray visibility: {err}");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let policy = if show_dock_icon {
+            tauri::ActivationPolicy::Regular
+        } else {
+            tauri::ActivationPolicy::Accessory
+        };
+        if let Err(err) = app.set_activation_policy(policy) {
+            eprintln!("[sonora] failed to update dock visibility: {err}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = show_dock_icon;
+    }
+}
+
 pub fn create_tray(app: &AppHandle) -> AppResult<()> {
     let show = MenuItem::with_id(app, "tray:show", "显示声笺", true, None::<&str>)
         .map_err(|e| format!("创建托盘菜单失败：{e}"))?;

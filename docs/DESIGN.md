@@ -6,14 +6,15 @@
 
 Sonora 是 FlashNote 的轻量继任实验：只保留两条核心动作，**开始录音（或导入）** 与 **得到一份可以直接读、可以勾选、可以分享的纪要**。
 
-三条输入路径共用同一条管线：
+三条输入路径共用同一条管线（不再提供单独的应用级「腾讯会议」选择框，内部音频回环天然兼容腾讯会议、腾讯视频与任意系统播放的声音）：
 
 | 来源 | 采集方式 | 说明 |
 | --- | --- | --- |
-| 腾讯会议 | Core Audio Process Tap 隔离「腾讯会议」应用音频，可同时混入麦克风 | 无需 BlackHole / 虚拟声卡；也支持未检测到腾讯会议时回退为系统声音 |
-| 现场录音 | 默认输入设备（麦克风） | 面谈、课程、灵感口述 |
+| 内部音频（System） | 默认输出设备回环（Core Audio Process Tap）+ 可选麦克风独立采集后软件混音 | 兼容腾讯会议、腾讯视频、网课等电脑里播放的声音；**默认同时录入麦克风**，其他人的声音与自己的发言混合成一条音轨，可关闭开关只录内部声音 |
+| 外部音频（Microphone） | 优先内建麦克风（找不到时回退默认输入设备） | 80 Hz 低切 + 自动增益（最高约 3.2×）+ 软限幅，保持 16 kHz 单声道约 1.9 MB/分钟 |
 | 导入文件 | 任意常见音频/视频文件 | ffmpeg 优先，macOS 自带 `afconvert` 回退；统一规范化为 16 kHz 单声道 WAV |
-| 系统声音（辅助） | 默认输出设备回环 | 录制电脑里播放的任何声音 |
+
+旧版本的 `tencent_meeting` 记录仍可正常显示与转写，读取旧设置时自动归并到内部音频；前端筛选器将旧腾讯会议记录归入「内部音频」。
 
 管线：`音频 → 本地 Whisper（whisper.cpp / Metal）→ 转写分段 → Agent 生成结构化纪要 → 交互式报告 / 独立 HTML / Markdown`。
 
@@ -72,7 +73,7 @@ Sonora 是 FlashNote 的轻量继任实验：只保留两条核心动作，**开
 ┌───────────────────────┬──────────────────────────────────────────────────────┐
 │ ● ● ●  声笺 Sonora     │  12月15日 · 星期二                     [搜索] [导入]  │
 │                       │  下午好，想记下什么？                                 │
-│  [ 🎙 新录音      ⌘N ] │  [全部] [腾讯会议] [现场] [导入]           共 3 条     │
+│  [ 🎙 新录音      ⌘N ] │  [全部] [外部音频] [内部音频] [导入]       共 3 条     │
 │                       │                                                      │
 │  ◉ 纪要               │  ┌────────────────────────────────────────────────┐  │
 │  ⚙ 设置               │  │ ▁▃▅▂ 声纹指纹  产品周会：Q3 路线图评审   [已生成] │  │
@@ -88,19 +89,19 @@ Sonora 是 FlashNote 的轻量继任实验：只保留两条核心动作，**开
 
 **首页 · 纪要**
 - 顶部日期眉题 + 圆体问候；右侧搜索框（`⌘F`）与「导入」。
-- 来源分段筛选（全部 / 腾讯会议 / 现场录音 / 导入文件）；列表按「今天 / 昨天 / 更早」分组，不用文件夹。
+- 来源分段筛选（全部 / 外部音频 / 内部音频 / 导入文件；旧腾讯会议记录归入内部音频）；列表按「今天 / 昨天 / 更早」分组，不用文件夹。
 - 纪要卡片是唯一列表单元：左侧 56px 声纹指纹瓦片，中间为 AI 标题（15/600）、摘要（13 `--ink-2`，两行截断）与元信息（时间、时长、来源、字数、待办数）；右侧状态胶囊与更多菜单（重命名 / 导出 / 删除）。处理中卡片显示确定性阶段条，完成/失败用「图标 + 文字」双编码，不只依赖颜色。
 - 未连接 Agent 时，顶部出现一条可关闭的引导条（不阻塞录音）；不显示启动广告或登录墙。
 - 空状态：声纹纸带插画 + 「开始录音」「导入音频」两个动作。
 
 **录音工作台（模态浮层）**
-- 准备态：标题「从哪里开始？」，三张来源卡（现场录音 / 腾讯会议 / 系统声音），腾讯会议卡实时显示是否检测到会议并可就地打开；勾选「同时录入我的麦克风」。下方两行就绪信息：转写引擎与模型（未下载时可直接下载并显示进度/取消），当前 Agent（未连接时提示仅生成转写稿）。主按钮唯一：开始录音。
+- 准备态：标题「从哪里开始？」，两张来源卡：**外部音频**（内建麦克风优先 · 自动增益 · 约 1.9 MB/分钟）与 **内部音频**（回环录制 · 无需声卡）。选择内部音频时显示「同时录入我的麦克风」开关且**默认开启**，下方有模式胶囊（`内部音频 + 我的麦克风` / `仅内部音频`）；选择外部音频时显示「内建麦克风优先 · 自动增益 · 约 1.9 MB/分钟」。下方两行就绪信息：转写引擎与模型（未下载时可直接下载并显示进度/取消），当前 Agent（未连接时提示仅生成转写稿）。主按钮唯一：开始录音。
 - 录音态：顶栏来源胶囊 + 「实时预览」提示；72px 计时；声明式 Canvas 波形；实时转写预览区（结束后由本地模型精校全量文本）。控制：暂停/继续、完成（主按钮）、放弃（文字按钮，二次确认）。`Esc` 询问结束并保存，不直接丢失录音。
 - 停止后直接进入详情页，由管线卡片展示「转写 → Agent 整理」进度，不阻塞用户回到列表做其他事。
 
 **悬浮录音状态窗（最小化时）**
 - 录制过程中把主窗口最小化、或关闭窗口隐藏到菜单栏时，在屏幕右上角（工作区顶部，避开菜单栏与 Dock）出现 368×68 的胶囊悬浮窗，始终置顶、跨桌面可见、不抢占焦点。
-- 内容：红色脉冲录制点（暂停为琥珀色、保存为绿色）、等宽计时、状态与来源（`正在录音 · 腾讯会议` / `已暂停 · 现场录音`）、6 条实时电平声纹、暂停/继续、红色「完成」按钮与「显示声笺」按钮。
+- 内容：红色脉冲录制点（暂停为琥珀色、保存为绿色）、等宽计时、状态与来源（`正在录音 · 内部音频` / `已暂停 · 外部音频`）、6 条实时电平声纹、暂停/继续、红色「完成」按钮与「显示声笺」按钮。
 - 悬浮窗使用独立轻量入口 `mini.html`（仅打包 mini 组件与样式），按需创建、隐藏或录音结束时立即销毁，不常驻占用 WebView 内存。在悬浮窗暂停/继续与主窗口状态实时同步；在悬浮窗点「完成」时由主进程发出事件让最小化的主窗口关闭录音浮层并切到新录音详情，恢复窗口即可看到；点「显示声笺」恢复并聚焦主窗口。
 - 支持拖拽移动（Tauri drag region）、键盘焦点轮廓与 `prefers-reduced-motion` / `prefers-reduced-transparency` / `prefers-contrast: more`。
 
@@ -118,7 +119,7 @@ Sonora 是 FlashNote 的轻量继任实验：只保留两条核心动作，**开
 - Agent 与纪要：平台卡片选择（国内 / 国际 / 本地与自定义），Base URL、模型（可「获取模型」）、API Key（钥匙串，留空不修改）、CLI 命令（`{prompt}` 占位或标准输入）、测试连接、自动生成开关、默认风格。
 - 本地转写：本地 Whisper / 云端 Whisper API 分段；模型列表（Tiny 75MB、Base 142MB、Small 466MB、Large v3 Turbo 574MB）显示大小、说明、已下载/下载中/未下载，支持取消、删除与自定义模型路径；语言；实时预览开关。下载进度与取消就地显示。
 - 快捷键：全局（显示/隐藏窗口、开始/完成录音）与应用内（新建、导入、搜索、生成纪要、复制纪要、导出网页、显示纪要、显示转写）两组。录制器要求修饰键（功能键除外），显示键帽；冲突、保留键（⌘Q/H/M/W/空格等）就地报错并保留旧值；录制期间暂停全局快捷键与自定义菜单加速键；可逐项或全部恢复默认。
-- 通用：实时预览开关、数据目录（打开/访达显示）、本地数据说明、版本信息。无外观开关；无云端账户体系。
+- 通用：实时预览开关；**菜单栏与 Dock** 卡片提供「在顶部状态栏显示声笺」与「在 Dock 中显示声笺」两个独立开关，切换后立即生效并持久化（隐藏 Dock 使用 macOS `ActivationPolicy::Accessory`，隐藏状态栏调用托盘 `set_visible(false)`），同时隐藏时提示可用全局快捷键唤出；数据目录（打开/访达显示）、本地数据说明、版本信息。无外观开关；无云端账户体系。
 
 ### 2.5 动效与可访问性
 
@@ -138,8 +139,8 @@ Rust（src-tauri/src/）
   models.rs / settings.rs   数据模型、默认设置、平台/模型目录
   store.rs                  library/index.json + 每条录音目录（audio.wav、transcript.json、minutes.json、waveform.json）
   secrets.rs                系统钥匙串（失败时 0600 文件回退）
-  capture.rs                capture-system-or-process-audio 采集 + 实时预览 + 暂停/停止
-  audio.rs                  WAV 写入/完成、导入解码（ffmpeg/afconvert）、波形峰值
+  capture.rs                外部 / 内部音频采集（内建麦克风优先）、独立采集线程 + 软件混音 + 实时预览 + 暂停/停止
+  audio.rs                  WAV 写入/完成、导入解码（ffmpeg/afconvert）、波形峰值、MicEnhancer（低切/自动增益/软限幅）、混音
   transcribe.rs             whisper-rs 本地转写（模型缓存、进度、取消、静音段过滤、繁转简）+ 云端 Whisper 兼容 API
   agent.rs                  平台预设、密钥解析、OpenAI 兼容 / Anthropic / Gemini / CLI 客户端、模型列表、测试
   minutes.rs                模板、分块、JSON 约束、容错解析与回退、Markdown
@@ -160,11 +161,13 @@ Rust（src-tauri/src/）
 
 ### 3.2 采集实现
 
-- `capture-system-or-process-audio` 打开多目标 `CaptureManager`：`MixerConfig { silence_on_idle: true }`，输出转换器为 16 kHz / mono / I16。
-- 腾讯会议目标：`Discovery::find_app("com.tencent.meeting", ProcessScope::Tree, OnRootExit::Stop)`（回退按名称「腾讯会议」）；找不到时回退 `default_output` 并在开始信息中如实返回捕获的是系统声音。
-- 采集线程以 100ms 为节拍读取，写 WAV、计算 RMS 电平、推送实时预览缓冲、每 100ms 发出 `recording:tick`。暂停时丢弃读到的数据并冻结计时（按已写入帧数计时）。
+- 每个采集目标单独用 `capture-system-or-process-audio` 打开一个单目标 `CaptureManager`（`MixerConfig { silence_on_idle: true }`，输出转换器 16 kHz / mono / I16）；内部音频与麦克风各由一个独立读取线程写入有界通道，采集线程按 100 ms 块对齐并在软件中混音（`audio::mix_pcm_i16`，麦克风线性增益 1.4 后叠加并软限幅）。这样不再依赖库内多输入 `CspaMixer` 组合（本机实测该路径对输出 Tap + HAL 麦克风返回 `ServerUnavailable`），同时保留同步、消费级内存与统一暂停逻辑。
+- 内建麦克风优先：通过 `discover_query(input_devices_for_os)` 查找身份为 `BuiltInMicrophoneDevice` 或名称含 MacBook / iMac / Mac mini / 内建 等关键字的输入设备并固定使用，过滤聚合/虚拟/BlackHole 设备；找不到时回退 `CaptureTarget::microphone(DefaultDeviceMode::Follow)`（跟随系统默认输入）。
+- 外部音频增强（仅麦克风单源）：`audio::MicEnhancer` 在写入前对每个 100 ms PCM 块执行约 76 Hz 一阶高通滤波（去直流与低频隆隆声）、自适应增益（目标 RMS 0.085，增益 1.0–3.2×，慢升快降；静音块回落到 1×）与阈值 0.92 的 tanh 软限幅；实时预览与电平使用处理后的 PCM。文件规格不变（16 kHz 单声道 PCM16，32 KB/s，约 1.9 MB/分钟）。
+- 旧 `SourceKind::TencentMeeting` 仅保留给历史记录与旧设置迁移（读取设置时 `last_source` 自动改为 System）；新界面不再调用应用级隔离采集。`detect_meeting` 命令仍保留用于自测兼容。
+- 采集线程以 100ms 为节拍写 WAV、计算 RMS 电平、推送实时预览缓冲、每 90–100ms 发出 `recording:tick`。暂停时丢弃读到的数据并冻结计时（按已写入帧数计时）；视图层使用同一节奏更新。
 - 实时预览：本地转写可用且启用时，独立线程每约 8 秒转写一段并发出 `recording:live`；停止时中止预览转写，最终由全量转写覆盖。
-- 真实错误映射为可操作提示（权限、没有音频输入、未找到设备等），不伪造成功。
+- 真实错误映射为可操作提示（权限、没有音频输入、未找到设备等），不伪造成功；内部音频混音中麦克风流异常时保留内部音频继续录制并记录提示。
 
 ### 3.3 转写与纪要
 
@@ -185,6 +188,7 @@ Rust（src-tauri/src/）
 - 应用内快捷键通过原生菜单加速键实现（AppKit 在 WebView 之前处理），菜单项随快捷键配置重建；菜单还包括 App（关于/设置/隐藏/退出）、File、Edit（标准剪贴板角色）、View、Window、Help。
 - 录制新快捷键时，后端 `set_shortcut_capture(true)` 暂时注销全局快捷键并移除自定义菜单加速键，防止按下旧组合时触发别的动作；结束后恢复。
 - 托盘：模板图标（单色），左键显示窗口，菜单含显示、开始/完成录音、设置、退出。关闭窗口默认隐藏到菜单栏，`⌘Q` 真正退出。
+- 状态栏与 Dock 可见性：`AppSettings.showMenuBarIcon` / `showDockIcon`（默认 true，camelCase 持久化）；`menu::apply_visibility` 调用托盘 `set_visible` 并在 macOS 切换 `ActivationPolicy::Regular` / `Accessory`；启动时在创建托盘后应用，保存偏好命令 `save_preferences` 写入后立即应用并返回新 bootstrap。
 - 悬浮录音窗：`mini::spawn_monitor` 后台线程每 140ms 检查 `recorder` 是否活跃及主窗口 `is_minimized()` / `is_visible()`，仅在「正在录音且主窗口最小化或不可见」时通过 `WebviewWindowBuilder` 创建 `recorder-mini` 窗口（`mini.html`，透明、无边框、无阴影、`always_on_top`、`visible_on_all_workspaces`、`accept_first_mouse`、`focused(false)`），位置按主窗口所在显示器的 `work_area()` 换算逻辑坐标，右上留 14pt、顶部留 12pt；条件不再满足时 `destroy()`。窗口权限加入 `capabilities/default.json`。
 - 悬浮窗命令：`mini_snapshot` 返回当前录音信息与暂停态；`pause_recording` / `resume_recording` 复用原命令；`stop_recording_from_mini` 复用停止管线并广播 `mini:recording-stopped`（成功摘要）或 `mini:recording-failed`（错误），主窗口据此关闭录音浮层、进入详情并提示；`focus_main_window` 显示/取消最小化/聚焦主窗口并立即销毁悬浮窗。
 - 保留键：`Cmd+Q/H/M/W/Tab/Space/Backtick/Comma` 等系统或菜单标准组合不允许绑定；校验冲突并返回明确错误。
@@ -195,8 +199,8 @@ Rust（src-tauri/src/）
 
 ## 4. 验收与测试策略
 
-- Rust 单测：WAV 读写与波形、静音段判定、模板与 JSON 解析（含代码围栏、缺字段、坏 JSON 回退）、长文分块、导出的 HTML 转义、快捷键校验、设置迁移、Store 原子读写、Anthropic / Gemini / OpenAI 兼容 / CLI 的 mock 协议测试、繁转简、悬浮窗右上角定位与显示条件。
+- Rust 单测：WAV 读写与波形、静音段判定、模板与 JSON 解析（含代码围栏、缺字段、坏 JSON 回退）、长文分块、导出的 HTML 转义、快捷键校验、设置迁移、Store 原子读写、Anthropic / Gemini / OpenAI 兼容 / CLI 的 mock 协议测试、繁转简、悬浮窗右上角定位与显示条件、内建麦克风识别、MicEnhancer 自动增益/高通/限幅、双流软件混音与削波保护。
 - Tauri 真机 IPC 自测（`pnpm selftest`）：真实 WebView 内驱动 bootstrap、设置与密钥、模型下载取消、音频导入 → 本地 Whisper 转写 → mock Agent 生成 JSON 纪要、行动项、重命名、重新生成、转写校对、导出、快捷键冲突与录制暂停、删除与事件、asset 音频流、`mini_snapshot` 空闲态；测试使用独立钥匙串命名空间并临时隔离/恢复用户 `models/` 目录。
-- 真实应用联调：Release 与 debug `.app` 启动、真实系统声音录制（76 s，含长静音回归）、麦克风录制、原生文件面板导入、本地 Tiny 模型转写、命令行 Agent 生成纪要、最小化时屏幕右上角悬浮录音窗（暂停/继续/返回/完成与主窗口状态联动）。
-- 前端：`tsc --noEmit` + `vite build`（多页面：`index.html` + `mini.html`）；Playwright 在 Demo 模式跑 94 项行为断言，浅色与深色截图并人工走查层级、间距、对比度、焦点态与窄窗表现（详见 `docs/VERIFICATION.md`）。
+- 真实应用联调：Release 与 debug `.app` 启动、真实系统声音录制（76 s，含长静音回归）、外部音频增强录制（26 s）、内部音频 + 麦克风双流混音录制（31 s）、原生文件面板导入、本地 Tiny / Base 模型转写、命令行 Agent 生成纪要、最小化时屏幕右上角悬浮录音窗（暂停/继续/返回/完成与主窗口状态联动）、菜单栏与 Dock 显示开关（真实进程策略与设置持久化）。
+- 前端：`tsc --noEmit` + `vite build`（多页面：`index.html` + `mini.html`）；Playwright 在 Demo 模式跑 103 项行为断言，浅色与深色截图并人工走查层级、间距、对比度、焦点态与窄窗表现（详见 `docs/VERIFICATION.md`）。
 - 发布：`./scripts/package-release.sh` 构建 release 二进制，在临时目录组装 `.app`、ad-hoc 签名并用 `codesign --verify --deep --strict` 校验，打包为唯一安装包 `Release/Sonora-0.1.0-macOS-arm64.dmg` 并用 `hdiutil verify` 校验（绕开当前工具链下 Tauri CLI 强制 `MACOSX_DEPLOYMENT_TARGET` 导致 proc-macro dylib 损坏的问题），随后清理旧安装包，`Release/` 只保留这一份最新 DMG。

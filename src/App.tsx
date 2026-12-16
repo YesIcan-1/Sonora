@@ -260,7 +260,7 @@ export default function App() {
           setToggleSignal((s) => s + 1);
         } else {
           const last = bootstrapRef.current?.settings.lastSource;
-          const source: SourceKind = last === "tencent_meeting" ? "tencent_meeting" : last === "system" ? "system" : "microphone";
+          const source: SourceKind = last === "system" || last === "tencent_meeting" ? "system" : "microphone";
           setRecordOverlay({ autoStart: true, preferredSource: source, nonce: Date.now() });
         }
         return;

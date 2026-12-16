@@ -7,7 +7,6 @@ import {
   Monitor,
   Pause,
   Play,
-  RefreshCw,
   Sparkles,
   Square,
   Video,
@@ -19,7 +18,6 @@ import { api, errorMessage } from "../lib/bridge";
 import { formatClock, formatDuration, SOURCE_LABEL } from "../lib/format";
 import type {
   LiveTranscriptPreview,
-  MeetingStatus,
   ModelProgress,
   RecordingStartInfo,
   SourceKind,
@@ -29,14 +27,15 @@ import { Kbd, Modal, Spinner, Switch } from "../components/ui";
 
 type Phase = "setup" | "starting" | "recording";
 
-const SOURCE_OPTIONS: { value: SourceKind; title: string; desc: string; icon: typeof Mic }[] = [
-  { value: "microphone", title: "现场录音", desc: "用麦克风记录当面交谈、灵感或课程", icon: Mic },
-  { value: "tencent_meeting", title: "腾讯会议", desc: "采集会议声音，可同时录入你的麦克风", icon: Video },
-  { value: "system", title: "系统声音", desc: "录制电脑里正在播放的任何声音", icon: Monitor },
+const SOURCE_OPTIONS: { value: "microphone" | "system"; title: string; desc: string; icon: typeof Mic }[] = [
+  { value: "microphone", title: "外部音频", desc: "用这台 Mac 的内建麦克风录制现场谈话、课程或你的发言", icon: Mic },
+  { value: "system", title: "内部音频", desc: "录制腾讯会议、腾讯视频、网课等电脑里播放的声音，可同时录入你的麦克风", icon: Monitor },
 ];
 
-function validSource(source?: SourceKind): source is SourceKind {
-  return source === "microphone" || source === "tencent_meeting" || source === "system";
+function normalizeSource(source?: SourceKind): "microphone" | "system" {
+  // Legacy recordings/settings may still carry the removed app-specific Tencent Meeting source.
+  if (source === "system" || source === "tencent_meeting") return "system";
+  return "microphone";
 }
 
 export default function RecordOverlay({
@@ -54,17 +53,12 @@ export default function RecordOverlay({
   if (!bootstrap) return null;
   const settings = bootstrap.settings;
 
-  const initialSource: SourceKind = validSource(preferredSource)
-    ? preferredSource
-    : validSource(settings.lastSource)
-      ? settings.lastSource
-      : "microphone";
+  const initialSource = normalizeSource(preferredSource ?? settings.lastSource);
 
   const [phase, setPhase] = useState<Phase>("setup");
-  const [source, setSource] = useState<SourceKind>(initialSource);
-  const [includeMic, setIncludeMic] = useState(initialSource !== "system");
-  const [meeting, setMeeting] = useState<MeetingStatus>(bootstrap.meeting);
-  const [meetingChecking, setMeetingChecking] = useState(false);
+  const [source, setSource] = useState<"microphone" | "system">(initialSource);
+  // Internal audio defaults to also recording the user's microphone so meeting speech is captured.
+  const [includeMic, setIncludeMic] = useState(true);
   const [info, setInfo] = useState<RecordingStartInfo | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [level, setLevel] = useState(0);
@@ -114,22 +108,6 @@ export default function RecordOverlay({
     onActiveChange(active);
   }, [onActiveChange]);
 
-  const detectMeeting = useCallback(async () => {
-    setMeetingChecking(true);
-    try {
-      const next = await api.detectMeeting();
-      setMeeting(next);
-    } catch {
-      // Keep previous status; detection is best-effort.
-    } finally {
-      setMeetingChecking(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void detectMeeting();
-  }, [detectMeeting]);
-
   const beginRecording = useCallback(async (src: SourceKind, mic: boolean) => {
     if (phaseRef.current === "recording" || phaseRef.current === "starting") return;
     setStartError(null);
@@ -147,15 +125,14 @@ export default function RecordOverlay({
       setPhase("recording");
       phaseRef.current = "recording";
       setActive(true);
-      setSource(res.source === "system" && src === "tencent_meeting" ? "tencent_meeting" : res.source);
+      setSource(res.source === "system" ? "system" : "microphone");
     } catch (err) {
       setPhase("setup");
       phaseRef.current = "setup";
       setStartError(errorMessage(err));
       setActive(false);
-      void detectMeeting();
     }
-  }, [detectMeeting, setActive]);
+  }, [setActive]);
   beginRecordingRef.current = beginRecording;
 
   // Live events from the capture backend.
@@ -391,11 +368,8 @@ export default function RecordOverlay({
   };
 
   const selectSource = (next: SourceKind) => {
-    setSource(next);
+    setSource(normalizeSource(next));
     setStartError(null);
-    if (next === "system") setIncludeMic(false);
-    if (next === "tencent_meeting") setIncludeMic(true);
-    if (next === "microphone") setStartError(null);
   };
 
   const handleSourceKeyDown = (e: React.KeyboardEvent, index: number) => {
@@ -412,9 +386,8 @@ export default function RecordOverlay({
   const canShowInlineDownload = canDownloadInline && currentModel && !bootstrap.transcriptionReady;
 
   const modeDetail = useMemo(() => {
-    if (source === "microphone") return "仅使用默认麦克风";
-    if (source === "tencent_meeting") return includeMic ? "腾讯会议 + 我的麦克风" : "仅腾讯会议的声音";
-    return includeMic ? "系统声音 + 我的麦克风" : "仅系统声音";
+    if (source === "microphone") return "内建麦克风优先";
+    return includeMic ? "内部音频 + 我的麦克风" : "仅内部音频";
   }, [source, includeMic]);
 
   const recordingSourceLabel = info?.displayName ?? SOURCE_LABEL[source];
@@ -447,7 +420,7 @@ export default function RecordOverlay({
           <div className="record-setup">
             <div className="record-intro">
               <h2>从哪里开始？</h2>
-              <p>选一个来源。声笺负责录音与本地转写，再交给 Agent 整理成可以直接读的纪要。</p>
+              <p>录制外部声音或电脑内部播放的声音（腾讯会议、腾讯视频、网课等）。声笺负责录音与本地转写，再交给 Agent 整理成可以直接读的纪要。</p>
             </div>
 
             <div className="source-grid" role="radiogroup" aria-label="录音来源">
@@ -469,17 +442,10 @@ export default function RecordOverlay({
                     <span className="source-card-icon" aria-hidden="true"><Icon size={19} strokeWidth={1.9} /></span>
                     <span className="source-card-title">{opt.title}</span>
                     <span className="source-card-desc">{opt.desc}</span>
-                    {opt.value === "tencent_meeting" ? (
-                      <span className={`meeting-status${meeting.running ? " is-running" : ""}`}>
-                        <span className={`status-dot ${meeting.running ? "is-ok" : "is-idle"}`} aria-hidden="true" />
-                        {meetingChecking ? "正在检测…" : meeting.running ? "已检测到腾讯会议" : "未检测到腾讯会议"}
-                      </span>
-                    ) : (
-                      <span className="meeting-status">
-                        <span className="status-dot is-idle" aria-hidden="true" />
-                        {opt.value === "microphone" ? "默认输入设备" : "回环录制 · 无需声卡"}
-                      </span>
-                    )}
+                    <span className="meeting-status">
+                      <span className="status-dot is-idle" aria-hidden="true" />
+                      {opt.value === "microphone" ? "内建麦克风优先" : "回环录制 · 无需声卡"}
+                    </span>
                     <span className={`source-card-check${selected ? " is-selected" : ""}`} aria-hidden="true">
                       {selected ? <Check size={12} strokeWidth={3} /> : null}
                     </span>
@@ -494,48 +460,15 @@ export default function RecordOverlay({
                   checked={includeMic}
                   onChange={setIncludeMic}
                   label="同时录入我的麦克风"
-                  description={source === "tencent_meeting" ? "把会议里其他人的声音和你的发言混合成一条音轨；关闭后只录会议里传来的声音。" : "把电脑播放的声音和你的麦克风混合成一条音轨。"}
+                  description="把电脑里播放的声音和你的麦克风混合成一条音轨；会议里其他人的声音和你的发言都会录进来。关闭后只录电脑内部声音。"
                 />
                 <span className="record-mode-chip">{modeDetail}</span>
               </div>
             ) : (
               <div className="record-option-card is-simple">
-                <span className="record-mode-chip"><Mic size={12} aria-hidden="true" />默认麦克风 · 单声道 16 kHz</span>
+                <span className="record-mode-chip"><Mic size={12} aria-hidden="true" />内建麦克风优先 · 自动增益 · 约 1.9 MB/分钟</span>
               </div>
             )}
-
-            {source === "tencent_meeting" && !meeting.running && !meetingChecking ? (
-              <div className="inline-callout is-warning" role="status">
-                <AlertTriangle size={15} aria-hidden="true" />
-                <p>没有检测到正在运行的腾讯会议。现在开始会改为录制整台电脑的系统声音{includeMic ? "并混入你的麦克风" : ""}。</p>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={async () => {
-                    try {
-                      await api.openTencentMeeting();
-                      toast("正在打开腾讯会议，进入会议后请点「重新检测」。", "info");
-                      window.setTimeout(() => { void detectMeeting(); }, 5000);
-                    } catch (err) {
-                      toast(errorMessage(err), "error");
-                    }
-                  }}
-                >
-                  打开腾讯会议
-                </button>
-                <button type="button" className="icon-btn subtle" aria-label="重新检测腾讯会议" title="重新检测" onClick={() => void detectMeeting()}>
-                  <RefreshCw size={14} className={meetingChecking ? "spin" : ""} />
-                </button>
-              </div>
-            ) : null}
-            {source === "tencent_meeting" && (meeting.running || meetingChecking) ? (
-              <div className="meeting-refresh-row">
-                <button type="button" className="text-btn" onClick={() => void detectMeeting()} disabled={meetingChecking}>
-                  <RefreshCw size={12} className={meetingChecking ? "spin" : ""} aria-hidden="true" />
-                  {meetingChecking ? "正在检测腾讯会议…" : "已检测到腾讯会议，点击重新检测"}
-                </button>
-              </div>
-            ) : null}
 
             <div className="readiness-list" aria-label="录音就绪情况">
               <div className={`readiness-row${bootstrap.transcriptionReady ? " is-ready" : " is-missing"}`}>
@@ -654,7 +587,7 @@ export default function RecordOverlay({
                 {info?.includesSystemAudio ? <Video size={13} aria-hidden="true" /> : <Mic size={13} aria-hidden="true" />}
                 {recordingSourceLabel}
                 <span className="record-mode-sep" aria-hidden="true">·</span>
-                {info?.source === "microphone" ? "默认麦克风" : info?.includesMicrophone ? "含麦克风" : "仅系统声音"}
+                {info?.source === "microphone" ? "麦克风" : info?.includesMicrophone ? "含我的麦克风" : "仅内部音频"}
               </span>
               <span className="record-live-badge">
                 <span className={`rec-dot${paused ? " is-paused" : ""}`} aria-hidden="true" />
