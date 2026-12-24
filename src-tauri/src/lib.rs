@@ -10,6 +10,7 @@ mod minutes;
 mod model_manager;
 mod models;
 mod secrets;
+mod sensevoice;
 mod settings;
 mod shortcuts;
 mod state;

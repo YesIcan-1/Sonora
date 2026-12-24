@@ -160,6 +160,8 @@ pub struct Topic {
     pub timestamp: Option<String>,
     #[serde(default)]
     pub points: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discussion: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -229,6 +231,7 @@ pub struct LiveTranscriptPreview {
     pub start_ms: u64,
     pub end_ms: u64,
     pub text: String,
+    pub partial: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

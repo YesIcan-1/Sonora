@@ -1099,3 +1099,25 @@
     display: none;
   }
 }
+
+.minutes-detail-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+.minutes-article {
+  width: min(100%, 800px);
+  margin-inline: auto;
+  padding: 36px clamp(22px, 6vw, 66px);
+  border: 1px solid #bdbdbd;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.minutes-article p {
+  margin: 0 0 9pt;
+}
+.minutes-article ::selection {
+  color: #fff;
+  background: #000;
+}

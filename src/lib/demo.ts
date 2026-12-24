@@ -78,10 +78,11 @@ const TEMPLATES: MinutesTemplateInfo[] = [
 ];
 
 const MODEL_CATALOG = [
-  { id: "tiny", name: "Tiny", fileName: "ggml-tiny.bin", sizeMb: 75, description: "最快，适合短语音、口述备忘与低配设备。", badge: "轻量" },
-  { id: "base", name: "Base", fileName: "ggml-base.bin", sizeMb: 142, description: "推荐，中文识别与速度的平衡，适合日常会议。", badge: "推荐" },
-  { id: "small", name: "Small", fileName: "ggml-small.bin", sizeMb: 466, description: "更准确，适合访谈、课程与较长的录音。", badge: "进阶" },
-  { id: "large-v3-turbo-q5", name: "Large v3 Turbo", fileName: "ggml-large-v3-turbo-q5_0.bin", sizeMb: 574, description: "最佳效果，多语言与长会议的首选。", badge: "最佳" },
+  { id: "sensevoice-small", name: "SenseVoice Small", fileName: "sensevoice-small-int8", sizeMb: 156, description: "中文优先。按语音停顿分段，录音时更新预览，支持简体中文与标点。", badge: "中文推荐" },
+  { id: "tiny", name: "Whisper Tiny", fileName: "ggml-tiny.bin", sizeMb: 75, description: "最快，适合短语音、口述备忘与低配设备。", badge: "轻量" },
+  { id: "base", name: "Whisper Base", fileName: "ggml-base.bin", sizeMb: 142, description: "推荐，中文识别与速度的平衡，适合日常会议。", badge: "推荐" },
+  { id: "small", name: "Whisper Small", fileName: "ggml-small.bin", sizeMb: 466, description: "更准确，适合访谈、课程与较长的录音。", badge: "进阶" },
+  { id: "large-v3-turbo-q5", name: "Whisper Large v3 Turbo", fileName: "ggml-large-v3-turbo-q5_0.bin", sizeMb: 574, description: "最佳效果，多语言与长会议的首选。", badge: "最佳" },
 ];
 
 interface DemoState {
@@ -177,8 +178,8 @@ function buildSeedState(): DemoState {
     },
     transcription: {
       engine: "local",
-      language: "auto",
-      localModelId: "base",
+      language: "zh",
+      localModelId: "sensevoice-small",
       customModelPath: "",
       cloudProviderId: "openai_whisper",
       cloudBaseUrl: "https://api.openai.com/v1",
@@ -198,11 +199,11 @@ function buildSeedState(): DemoState {
     details: {},
     agentKeys: { deepseek: true },
     cloudKeys: {},
-    modelsInstalled: { tiny: true, base: true, small: false, "large-v3-turbo-q5": false },
+    modelsInstalled: { "sensevoice-small": true, tiny: true, base: true, small: false, "large-v3-turbo-q5": false },
     meeting: { running: true, appName: "腾讯会议", bundleId: "com.tencent.meeting", message: null },
     progress: {},
     dataDir: "~/Library/Application Support/com.sonora.desktop",
-    appVersion: "0.1.0",
+    appVersion: "0.1.1",
   };
 
   if (ONBOARDING_MODE) {
@@ -473,7 +474,7 @@ function transcriptionSummary(): string {
   if (t.engine === "cloud") return `云端 · ${t.cloudModel || "未配置模型"}`;
   if (t.customModelPath.trim()) return "本地 Whisper · 自定义模型";
   const m = MODEL_CATALOG.find((x) => x.id === t.localModelId);
-  return `本地 Whisper · ${m?.name ?? "Base"}`;
+  return `本地 · ${m?.name ?? "SenseVoice Small"}`;
 }
 
 function sortedRecordings(): RecordingSummary[] {

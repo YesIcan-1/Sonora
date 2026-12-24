@@ -69,7 +69,7 @@ const SCHEMA: &str = r#"只输出一个 JSON 对象，不要使用 Markdown 代�
   "highlights": ["3 到 6 条关键要点，保留关键数字与专有名词"],
   "decisions": ["已经明确形成的决定或结论；没有则为空数组"],
   "action_items": [{"task": "明确的下一步行动", "owner": "原文明确提及的负责人，否则留空字符串", "due": "原文明确提及的期限，否则留空字符串"}],
-  "topics": [{"title": "议题或主题名称", "timestamp": "该议题首次出现的 MM:SS 时间戳，无法判断则留空字符串", "points": ["该议题下的具体事实、观点或分歧"]}],
+  "topics": [{"title": "议题或主题名称", "timestamp": "该议题首次出现的 MM:SS 时间戳，无法判断则留空字符串", "points": ["该议题在纪要预览中的简明要点"], "discussion": "用于正式纪要正文的完整段落，按逻辑写清讨论背景、主要意见、依据、分歧及其进展，仅保留原文支持的内容，不使用项目符号或 Markdown"}],
   "quotes": [{"text": "值得保留的原文金句，逐字摘录，不改写", "timestamp": "MM:SS 或空字符串"}],
   "closing_note": "风险、分歧、待确认事项或简短备注；没有则留空字符串"
 }
@@ -582,7 +582,8 @@ fn normalize_topics(value: Option<&Value>) -> Vec<Topic> {
                         "items",
                     ],
                 ));
-                if title.trim().is_empty() && points.is_empty() {
+                let discussion = optional_text(map.get("discussion"));
+                if title.trim().is_empty() && points.is_empty() && discussion.is_none() {
                     continue;
                 }
                 out.push(Topic {
@@ -593,6 +594,7 @@ fn normalize_topics(value: Option<&Value>) -> Vec<Topic> {
                     },
                     timestamp,
                     points,
+                    discussion,
                 });
             }
             Value::String(s) => {
@@ -602,6 +604,7 @@ fn normalize_topics(value: Option<&Value>) -> Vec<Topic> {
                         title: t.to_string(),
                         timestamp: None,
                         points: vec![],
+                        discussion: None,
                     });
                 }
             }
@@ -865,7 +868,7 @@ mod tests {
     "补齐监控看板"
   ],
   "topics": [
-    {"topic": "搜索改版", "time": "00:12", "points": ["九月发布", "先灰度 10%"]}
+    {"topic": "搜索改版", "time": "00:12", "points": ["九月发布", "先灰度 10%"], "discussion": "团队确认搜索改版在九月发布，先灰度 10%。"}
   ],
   "quotes": [{"text": "先把搜索改版发出去。", "time": "01:05"}],
   "note": "推荐系统排期待确认"
@@ -880,6 +883,10 @@ mod tests {
         assert_eq!(doc.action_items[0].due.as_deref(), Some("周五"));
         assert!(!doc.action_items[0].id.is_empty());
         assert_eq!(doc.topics[0].timestamp.as_deref(), Some("00:12"));
+        assert_eq!(
+            doc.topics[0].discussion.as_deref(),
+            Some("团队确认搜索改版在九月发布，先灰度 10%。")
+        );
         assert_eq!(doc.quotes[0].timestamp.as_deref(), Some("01:05"));
         assert_eq!(doc.closing_note.as_deref(), Some("推荐系统排期待确认"));
     }

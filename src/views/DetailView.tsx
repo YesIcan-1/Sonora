@@ -22,6 +22,7 @@ import type { ExportFormat, JobProgress, RecordingDetail, TranscriptSegment } fr
 import { useAudioPlayer } from "../hooks/useAudioPlayer";
 import { Menu, Modal, SegmentedControl, SourceBadge, Spinner, StatusBadge } from "../components/ui";
 import DetailPlayer from "./detail/DetailPlayer";
+import MinutesArticle from "./detail/MinutesArticle";
 import MinutesReport from "./detail/MinutesReport";
 import TranscriptPanel from "./detail/TranscriptPanel";
 
@@ -35,7 +36,7 @@ function stageLabel(job?: JobProgress, status?: string): { title: string; messag
     let title = "正在转写录音";
     if (stage === "preparing") title = "正在准备音频";
     else if (stage === "queued") title = "排队等待处理";
-    let message = job?.message ?? "本地 Whisper 正在把声音转成带时间戳的文字。";
+    let message = job?.message ?? "本地模型正在把声音转成带时间戳的文字。";
     if (!job) message = "正在准备本地转写…";
     return { title, message, step: 0 };
   }
@@ -384,10 +385,12 @@ export default function DetailView({ id }: { id: string }) {
                 </button>
               )}
             />
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copyMarkdown()} disabled={!minutes} title="复制纪要 Markdown">
-              <Copy size={13} aria-hidden="true" />
-              <span>复制</span>
-            </button>
+            {detailTab !== "minutes-detail" ? (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copyMarkdown()} disabled={!minutes} title="复制纪要 Markdown">
+                <Copy size={13} aria-hidden="true" />
+                <span>复制</span>
+              </button>
+            ) : null}
             <Menu
               label="导出纪要"
               align="right"
@@ -447,7 +450,8 @@ export default function DetailView({ id }: { id: string }) {
             value={detailTab}
             onChange={(tab) => setDetailTab(tab)}
             options={[
-              { value: "minutes", label: "纪要", icon: Sparkles },
+              { value: "minutes", label: "纪要预览", icon: Sparkles },
+              { value: "minutes-detail", label: "纪要详细", icon: FileText },
               { value: "transcript", label: "转写", icon: FileText, count: transcript?.segments.length },
             ]}
           />
@@ -492,8 +496,10 @@ export default function DetailView({ id }: { id: string }) {
           </div>
         ) : null}
 
-        {detailTab === "minutes" ? (
-          minutes ? (
+        {detailTab !== "transcript" ? (
+          minutes && detailTab === "minutes-detail" ? (
+            <MinutesArticle doc={minutes} title={displayTitle} />
+          ) : minutes ? (
             <MinutesReport
               doc={minutes}
               summary={currentSummary}

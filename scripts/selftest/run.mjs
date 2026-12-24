@@ -59,12 +59,14 @@ async function main() {
   console.log(`[selftest] sample wav: ${wavPath}`);
 
   // 3) Generate test frontend with runtime paths baked in.
-  fs.cpSync(path.join(here, "dist"), distDir, { recursive: true });
+  fs.cpSync(path.join(here, "fixture"), distDir, { recursive: true });
+  const version = JSON.parse(fs.readFileSync(path.join(root, "src-tauri", "tauri.conf.json"), "utf8")).version;
   const mainJsPath = path.join(distDir, "main.js");
   const mainJs = fs
     .readFileSync(mainJsPath, "utf8")
     .replaceAll("__WAV_PATH__", wavPath)
-    .replaceAll("__EXPORT_DIR__", exportsDir);
+    .replaceAll("__EXPORT_DIR__", exportsDir)
+    .replaceAll("__APP_VERSION__", version);
   fs.writeFileSync(mainJsPath, mainJs);
 
   const configPath = path.join(tmpRoot, "selftest.conf.json");

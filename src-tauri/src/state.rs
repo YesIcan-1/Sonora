@@ -147,8 +147,7 @@ impl AppState {
     pub fn transcription_ready(&self, settings: &AppSettings) -> bool {
         match settings.transcription.engine {
             settings::TranscriptionEngineKind::Local => {
-                crate::transcribe::resolve_local_model_path(settings, &self.store.models_dir())
-                    .is_some()
+                crate::transcribe::resolve_local_model(settings, &self.store.models_dir()).is_some()
             }
             settings::TranscriptionEngineKind::Cloud => {
                 crate::transcribe::cloud_stt_configured(settings, &self.secrets)
@@ -159,14 +158,7 @@ impl AppState {
     pub fn transcription_summary(&self, settings: &AppSettings) -> String {
         match settings.transcription.engine {
             settings::TranscriptionEngineKind::Local => {
-                if settings.transcription.custom_model_path.trim().is_empty() {
-                    let name = settings::model_by_id(&settings.transcription.local_model_id)
-                        .map(|m| m.name)
-                        .unwrap_or("Base");
-                    format!("本地 Whisper · {name}")
-                } else {
-                    "本地 Whisper · 自定义模型".into()
-                }
+                crate::transcribe::local_model_label(&settings.transcription)
             }
             settings::TranscriptionEngineKind::Cloud => {
                 format!("云端 · {}", settings.transcription.cloud_model)
@@ -186,7 +178,7 @@ impl AppState {
                 size_mb: m.size_mb,
                 description: m.description.into(),
                 badge: m.badge.into(),
-                installed: dir.join(m.file_name).is_file(),
+                installed: crate::transcribe::model_installed(m, &dir.join(m.file_name)),
                 active: !custom
                     && settings.transcription.engine == settings::TranscriptionEngineKind::Local
                     && settings.transcription.local_model_id == m.id,

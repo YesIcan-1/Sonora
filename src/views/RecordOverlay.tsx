@@ -154,7 +154,10 @@ export default function RecordOverlay({
         setPaused(tick.paused);
       });
       await register("recording:live", (preview) => {
-        setLiveParts((prev) => [...prev, preview]);
+        setLiveParts((prev) => {
+          const stable = prev.at(-1)?.partial ? prev.slice(0, -1) : prev;
+          return preview.text ? [...stable, preview] : stable;
+        });
       });
     })();
     return () => {
@@ -606,7 +609,7 @@ export default function RecordOverlay({
             <div className="record-live-panel">
               <div className="record-live-head">
                 <span>{info?.livePreview ? "实时转写预览" : "转写提示"}</span>
-                <span>{info?.livePreview ? "几秒一段，结束后由本地模型逐句精校并标点" : "云端转写会在录音完成后开始，请保持窗口或后台运行"}</span>
+                <span>{info?.livePreview ? "说话时更新预览，录音结束后生成完整转写" : "录音完成后开始转写"}</span>
               </div>
               <div className="record-live-text" ref={livePanelRef} aria-live="polite" aria-atomic="false">
                 {liveParts.length > 0 ? (

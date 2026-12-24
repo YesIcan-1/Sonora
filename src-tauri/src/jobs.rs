@@ -5,7 +5,7 @@ use crate::models::{
     AppResult, JobProgress, MinutesDocument, RecordingStatus, RecordingSummary, SourceKind,
     Transcript,
 };
-use crate::settings::{self, AppSettings, TranscriptionEngineKind};
+use crate::settings::{AppSettings, TranscriptionEngineKind};
 use crate::state::AppState;
 use crate::transcribe;
 use std::path::{Path, PathBuf};
@@ -340,26 +340,12 @@ async fn run_transcription(
     );
     let transcript = match settings.transcription.engine {
         TranscriptionEngineKind::Local => {
-            let model_path = transcribe::resolve_local_model_path(
-                settings,
-                &state.store.models_dir(),
-            )
-            .ok_or_else(|| {
-                "尚未下载本地转写模型。请在「设置 → 本地转写」中下载模型，或先切换到云端转写。"
-                    .to_string()
-            })?;
-            let model_name = if settings.transcription.custom_model_path.trim().is_empty() {
-                settings::model_by_id(&settings.transcription.local_model_id)
-                    .map(|m| m.name.to_string())
-                    .unwrap_or_else(|| "自定义模型".into())
-            } else {
-                model_path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("自定义模型")
-                    .to_string()
-            };
-            let engine_label = format!("本地 Whisper · {model_name}");
+            let model = transcribe::resolve_local_model(settings, &state.store.models_dir())
+                .ok_or_else(|| {
+                    "尚未下载本地转写模型。请在「设置 → 本地转写」中下载模型，或先切换到云端转写。"
+                        .to_string()
+                })?;
+            let engine_label = transcribe::local_model_label(&settings.transcription);
             let wav_path = state.store.audio_path(id);
             let language = settings.transcription.language.clone();
             let progress_bridge = Arc::new(LocalProgress {
@@ -371,14 +357,23 @@ async fn run_transcription(
             let reporter = progress_bridge.clone();
             let result = tauri::async_runtime::spawn_blocking(move || {
                 let callback = Box::new(move |fraction: f32| reporter.report(fraction));
-                transcribe::transcribe_local(
-                    &model_path,
-                    &wav_path,
-                    &language,
-                    &engine_label,
-                    None,
-                    Some(callback),
-                )
+                match model {
+                    transcribe::LocalModel::SenseVoice(path) => crate::sensevoice::transcribe(
+                        &path,
+                        &wav_path,
+                        &language,
+                        &engine_label,
+                        callback,
+                    ),
+                    transcribe::LocalModel::Whisper(path) => transcribe::transcribe_local(
+                        &path,
+                        &wav_path,
+                        &language,
+                        &engine_label,
+                        None,
+                        Some(callback),
+                    ),
+                }
             })
             .await
             .map_err(|e| format!("转写任务异常终止：{e}"))??;

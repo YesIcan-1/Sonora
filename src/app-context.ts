@@ -1,6 +1,8 @@
 import { createContext, useContext } from "react";
 import type { Bootstrap, JobProgress, RecordingSummary, SourceKind } from "./lib/types";
 
+export type DetailTab = "minutes" | "minutes-detail" | "transcript";
+
 export type SettingsTab = "agent" | "transcription" | "shortcuts" | "general";
 
 export type View =
@@ -35,16 +37,16 @@ export interface AppContextValue {
   recordings: RecordingSummary[];
   progress: Record<string, JobProgress>;
   view: View;
-  detailTab: "minutes" | "transcript";
+  detailTab: DetailTab;
   recordOverlay: RecordOverlayRequest | null;
   searchSignal: number;
   toggleSignal: number;
   applyBootstrap: (next: Bootstrap) => void;
   refreshBootstrap: () => Promise<void>;
   navigateHome: () => void;
-  openDetail: (id: string, tab?: "minutes" | "transcript") => void;
+  openDetail: (id: string, tab?: DetailTab) => void;
   openSettings: (tab?: SettingsTab) => void;
-  setDetailTab: (tab: "minutes" | "transcript") => void;
+  setDetailTab: (tab: DetailTab) => void;
   openRecorder: (opts?: { autoStart?: boolean; preferredSource?: SourceKind }) => void;
   closeRecorder: () => void;
   toast: (message: string, tone?: ToastItem["tone"]) => void;

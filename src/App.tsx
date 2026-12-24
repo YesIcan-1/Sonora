@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppContext, type ConfirmOptions, type RecordOverlayRequest, type SettingsTab, type ToastItem, type View } from "./app-context";
+import { AppContext, type ConfirmOptions, type DetailTab, type RecordOverlayRequest, type SettingsTab, type ToastItem, type View } from "./app-context";
 import Sidebar from "./components/Sidebar";
 import { BrandMark, Modal, Spinner } from "./components/ui";
 import DetailView from "./views/DetailView";
@@ -48,7 +48,7 @@ export default function App() {
   const [recordings, setRecordings] = useState<RecordingSummary[]>([]);
   const [progress, setProgress] = useState<Record<string, JobProgress>>({});
   const [view, setView] = useState<View>({ name: "home" });
-  const [detailTab, setDetailTabState] = useState<"minutes" | "transcript">("minutes");
+  const [detailTab, setDetailTabState] = useState<DetailTab>("minutes");
   const [recordOverlay, setRecordOverlay] = useState<RecordOverlayRequest | null>(null);
   const [isRecordingActive, setIsRecordingActive] = useState(false);
   const [searchSignal, setSearchSignal] = useState(0);
@@ -139,7 +139,7 @@ export default function App() {
 
   const navigateHome = useCallback(() => setView({ name: "home" }), []);
 
-  const openDetail = useCallback((id: string, tab: "minutes" | "transcript" = "minutes") => {
+  const openDetail = useCallback((id: string, tab: DetailTab = "minutes") => {
     setDetailTabState(tab);
     setRecordOverlay(null);
     setView({ name: "detail", id });
@@ -154,7 +154,7 @@ export default function App() {
     setView({ name: "settings", tab });
   }, [toast]);
 
-  const setDetailTab = useCallback((tab: "minutes" | "transcript") => setDetailTabState(tab), []);
+  const setDetailTab = useCallback((tab: DetailTab) => setDetailTabState(tab), []);
 
   const openRecorder = useCallback((opts?: { autoStart?: boolean; preferredSource?: SourceKind }) => {
     if (recordingActiveRef.current) {

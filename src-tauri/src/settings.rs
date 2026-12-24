@@ -210,8 +210,8 @@ impl Default for TranscriptionConfig {
     fn default() -> Self {
         Self {
             engine: TranscriptionEngineKind::Local,
-            language: "auto".into(),
-            local_model_id: "base".into(),
+            language: "zh".into(),
+            local_model_id: crate::sensevoice::MODEL_ID.into(),
             custom_model_path: String::new(),
             cloud_provider_id: "openai_whisper".into(),
             cloud_base_url: "https://api.openai.com/v1".into(),
@@ -440,8 +440,16 @@ pub struct ModelDef {
 pub fn models() -> &'static [ModelDef] {
     &[
         ModelDef {
+            id: crate::sensevoice::MODEL_ID,
+            name: "SenseVoice Small",
+            file_name: crate::sensevoice::MODEL_DIR,
+            size_mb: 156,
+            description: "中文优先。按语音停顿分段，录音时更新预览，支持简体中文与标点。",
+            badge: "中文推荐",
+        },
+        ModelDef {
             id: "tiny",
-            name: "Tiny",
+            name: "Whisper Tiny",
             file_name: "ggml-tiny.bin",
             size_mb: 75,
             description: "最快，适合短语音、口述备忘与低配设备。",
@@ -449,15 +457,15 @@ pub fn models() -> &'static [ModelDef] {
         },
         ModelDef {
             id: "base",
-            name: "Base",
+            name: "Whisper Base",
             file_name: "ggml-base.bin",
             size_mb: 142,
-            description: "推荐，中文识别与速度的平衡，适合日常会议。",
-            badge: "推荐",
+            description: "均衡的多语言模型，适合日常录音。",
+            badge: "均衡",
         },
         ModelDef {
             id: "small",
-            name: "Small",
+            name: "Whisper Small",
             file_name: "ggml-small.bin",
             size_mb: 466,
             description: "更准确，适合访谈、课程与较长的录音。",
@@ -465,11 +473,11 @@ pub fn models() -> &'static [ModelDef] {
         },
         ModelDef {
             id: "large-v3-turbo-q5",
-            name: "Large v3 Turbo",
+            name: "Whisper Large v3 Turbo",
             file_name: "ggml-large-v3-turbo-q5_0.bin",
             size_mb: 574,
-            description: "最佳效果，多语言与长会议的首选。",
-            badge: "最佳",
+            description: "较大的多语言模型，适合长录音。",
+            badge: "多语言",
         },
     ]
 }

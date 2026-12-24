@@ -153,7 +153,29 @@ try {
     record((await page.locator(".edited-badge").innerText()).includes("已人工校对"), "saving transcript shows edited badge");
     record((await page.locator(".segment-text").first().innerText()).includes("（已校对）"), "edited transcript text is persisted in view");
     record((await toast.innerText()).includes("转写已保存"), "save transcript toast shown");
-    await page.getByRole("tab", { name: /纪要/ }).click();
+    await page.getByRole("tab", { name: "纪要预览", exact: true }).click();
+  });
+
+  await step("Detail: Word-ready article for historical minutes", async () => {
+    const tabs = page.getByRole("tablist", { name: "纪要内容视图" });
+    const names = await tabs.getByRole("tab").allTextContents();
+    record(names[0].includes("纪要预览") && names[1].includes("纪要详细") && names[2].includes("转写"), "detail lists preview, article and transcript in order");
+    await tabs.getByRole("tab", { name: "纪要详细", exact: true }).click();
+    const article = page.locator(".minutes-article");
+    record((await article.locator("h3").allTextContents()).some((heading) => heading.includes("讨论情况")), "historical minutes render as an article");
+    record((await article.locator("p").count()) > 3, "article displays discussion paragraphs and decisions");
+    await page.getByRole("button", { name: "复制到 Word" }).click();
+    await page.waitForFunction(() => document.querySelector(".toast-viewport")?.textContent?.includes("已复制纪要正文"));
+    const clip = await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      return {
+        html: await (await item.getType("text/html")).text(),
+        text: await (await item.getType("text/plain")).text(),
+      };
+    });
+    record(clip.html.includes("<h2") && clip.html.includes("<p>") && clip.text.includes("讨论情况") && !clip.text.startsWith("#"), "Word copy provides clean HTML and plain text");
+    await shot(page, "detail-minutes-article");
+    await tabs.getByRole("tab", { name: "纪要预览", exact: true }).click();
   });
 
   await step("Detail: template switch, copy and HTML/Markdown export", async () => {
@@ -298,7 +320,7 @@ try {
     await shot(page, "settings-transcription-light");
     const cardFor = (name) => page.locator(".model-card").filter({ has: page.locator(".model-title-row strong", { hasText: name }) });
 
-    const small = cardFor("Small");
+    const small = cardFor("Whisper Small");
     await small.getByRole("button", { name: "下载" }).click();
     await small.locator(".model-progress-wrap").waitFor({ timeout: 2500 });
     record(true, "download starts and shows progress bar");
@@ -310,7 +332,7 @@ try {
     record((await page.locator(".settings-card-head .status-badge").innerText()).includes("Small"), "saving transcription updates status badge to Small");
 
     const tiny = cardFor("Tiny");
-    await tiny.getByRole("button", { name: "删除 Tiny 模型" }).click();
+    await tiny.getByRole("button", { name: "删除 Whisper Tiny 模型" }).click();
     await page.waitForSelector(".confirm-modal");
     await page.getByRole("button", { name: "删除模型" }).click();
     await tiny.locator(".model-status-missing").waitFor({ timeout: 3000 });

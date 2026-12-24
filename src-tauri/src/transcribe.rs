@@ -72,23 +72,60 @@ fn infer_lock() -> &'static Mutex<()> {
 
 /// Drops the cached Whisper context so Metal resources are released before process exit.
 pub fn clear_model_cache() {
+    crate::sensevoice::clear_cache();
     if let Some(cache) = MODEL_CACHE.get() {
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         *guard = None;
     }
 }
 
-pub fn resolve_local_model_path(settings: &AppSettings, models_dir: &Path) -> Option<PathBuf> {
+#[derive(Debug, PartialEq, Eq)]
+pub enum LocalModel {
+    Whisper(PathBuf),
+    SenseVoice(PathBuf),
+}
+
+pub fn model_installed(def: &settings::ModelDef, path: &Path) -> bool {
+    if def.id == crate::sensevoice::MODEL_ID {
+        crate::sensevoice::model_installed(path)
+    } else {
+        std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 1024 * 1024)
+    }
+}
+
+pub fn local_model_label(config: &TranscriptionConfig) -> String {
+    if !config.custom_model_path.trim().is_empty() {
+        let path = Path::new(config.custom_model_path.trim());
+        if path.is_file() {
+            let name = path
+                .file_stem()
+                .and_then(|part| part.to_str())
+                .unwrap_or("自定义模型");
+            return format!("本地 Whisper · {name}");
+        }
+    }
+    settings::model_by_id(&config.local_model_id)
+        .map(|model| format!("本地 · {}", model.name))
+        .unwrap_or_else(|| "本地转写".into())
+}
+
+pub fn resolve_local_model(settings: &AppSettings, models_dir: &Path) -> Option<LocalModel> {
     let custom = settings.transcription.custom_model_path.trim();
     if !custom.is_empty() {
         let path = PathBuf::from(custom);
         if path.is_file() {
-            return Some(path);
+            return Some(LocalModel::Whisper(path));
         }
     }
     let def = settings::model_by_id(&settings.transcription.local_model_id)?;
     let path = models_dir.join(def.file_name);
-    path.is_file().then_some(path)
+    model_installed(def, &path).then(|| {
+        if def.id == crate::sensevoice::MODEL_ID {
+            LocalModel::SenseVoice(path)
+        } else {
+            LocalModel::Whisper(path)
+        }
+    })
 }
 
 pub fn cloud_stt_requires_key(provider_id: &str) -> bool {
@@ -604,9 +641,12 @@ mod tests {
         std::fs::write(&custom, b"fake").unwrap();
         let mut settings = AppSettings::default();
         settings.transcription.custom_model_path = custom.to_string_lossy().to_string();
-        assert_eq!(resolve_local_model_path(&settings, &dir), Some(custom));
+        assert_eq!(
+            resolve_local_model(&settings, &dir),
+            Some(LocalModel::Whisper(custom))
+        );
         settings.transcription.custom_model_path = String::new();
-        assert_eq!(resolve_local_model_path(&settings, &dir), None);
+        assert_eq!(resolve_local_model(&settings, &dir), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

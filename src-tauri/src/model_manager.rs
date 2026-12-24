@@ -1,5 +1,6 @@
 use crate::models::{AppResult, ModelProgress};
-use crate::settings::{self, TranscriptionEngineKind};
+use crate::sensevoice;
+use crate::settings::{self, ModelDef, TranscriptionEngineKind};
 use crate::state::AppState;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,11 +17,7 @@ pub fn start_download(app: AppHandle, state: Arc<AppState>, model_id: String) ->
     let def = settings::model_by_id(&model_id).ok_or_else(|| format!("未知的模型：{model_id}"))?;
     let models_dir = state.store.models_dir();
     let final_path = models_dir.join(def.file_name);
-    if final_path.is_file()
-        && std::fs::metadata(&final_path)
-            .map(|m| m.len() > 1024 * 1024)
-            .unwrap_or(false)
-    {
+    if crate::transcribe::model_installed(def, &final_path) {
         emit(
             &app,
             ModelProgress {
@@ -48,39 +45,37 @@ pub fn start_download(app: AppHandle, state: Arc<AppState>, model_id: String) ->
         .unwrap_or_else(|e| e.into_inner())
         .insert(model_id.clone(), cancel.clone());
 
-    let task_state = state.clone();
-    let task_model = model_id.clone();
-    let file_name = def.file_name.to_string();
-    let urls = settings::model_download_urls(&file_name);
-    let expected_bytes = def.size_mb as u64 * 1024 * 1024;
-    tauri::async_runtime::spawn(async move {
-        run_download(
-            app,
-            task_state,
-            task_model,
-            file_name,
-            urls,
-            expected_bytes,
-            cancel,
-        )
-        .await;
-    });
+    tauri::async_runtime::spawn(run_download(app, state, def, cancel));
     Ok(())
 }
 
 async fn run_download(
     app: AppHandle,
     state: Arc<AppState>,
-    model_id: String,
-    file_name: String,
-    urls: [String; 2],
-    expected_bytes: u64,
+    def: &'static ModelDef,
     cancel: Arc<AtomicBool>,
 ) {
+    let model_id = def.id.to_string();
     let models_dir = state.store.models_dir();
-    let _ = std::fs::create_dir_all(&models_dir);
-    let part_path = models_dir.join(format!("{file_name}.part"));
-    let final_path = models_dir.join(&file_name);
+    let _ = tokio::fs::create_dir_all(&models_dir).await;
+    let part_path = models_dir.join(format!("{}.part", def.file_name));
+    let final_path = models_dir.join(def.file_name);
+    let is_sensevoice = def.id == sensevoice::MODEL_ID;
+    let (urls, expected_bytes) = if is_sensevoice {
+        (
+            vec![format!(
+                "{}/{}.tar.bz2",
+                sensevoice::RELEASE_URL,
+                sensevoice::ARCHIVE_NAME
+            )],
+            sensevoice::ARCHIVE_BYTES,
+        )
+    } else {
+        (
+            settings::model_download_urls(def.file_name).to_vec(),
+            def.size_mb as u64 * 1024 * 1024,
+        )
+    };
     let mut errors: Vec<String> = Vec::new();
 
     emit(
@@ -112,7 +107,25 @@ async fn run_download(
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                match tokio::fs::rename(&part_path, &final_path).await {
+                let installed = if is_sensevoice {
+                    emit(
+                        &app,
+                        ModelProgress {
+                            model_id: model_id.clone(),
+                            status: "downloading".into(),
+                            downloaded,
+                            total: expected_bytes,
+                            percent: 99.5,
+                            message: Some("正在校验并安装模型…".into()),
+                        },
+                    );
+                    install_sensevoice(&state, &part_path, &final_path, &cancel).await
+                } else {
+                    tokio::fs::rename(&part_path, &final_path)
+                        .await
+                        .map_err(|err| format!("保存模型失败：{err}"))
+                };
+                match installed {
                     Ok(_) => {
                         emit(
                             &app,
@@ -129,7 +142,7 @@ async fn run_download(
                         break;
                     }
                     Err(err) => {
-                        errors.push(format!("保存模型失败：{err}"));
+                        errors.push(err);
                     }
                 }
             }
@@ -166,7 +179,7 @@ async fn run_download(
                     total: expected_bytes,
                     percent: 0.0,
                     message: Some(format!(
-                        "模型下载失败：{}。请检查网络后重试，或手动下载 ggml 模型并在设置中填写自定义模型路径。",
+                        "模型下载失败：{}。请检查网络后重试。",
                         crate::minutes::truncate_chars(&errors.join("；"), 300)
                     )),
                 },
@@ -183,6 +196,46 @@ async fn run_download(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&model_id);
+}
+
+async fn install_sensevoice(
+    state: &AppState,
+    part: &Path,
+    destination: &Path,
+    cancel: &Arc<AtomicBool>,
+) -> AppResult<()> {
+    let download_vad = async {
+        let response = state
+            .http
+            .get(format!("{}/{}", sensevoice::RELEASE_URL, sensevoice::VAD))
+            .send()
+            .await
+            .map_err(|err| format!("下载语音检测组件失败：{err}"))?
+            .error_for_status()
+            .map_err(|err| format!("下载语音检测组件失败：{err}"))?;
+        if response
+            .content_length()
+            .is_some_and(|bytes| bytes != sensevoice::VAD_BYTES)
+        {
+            return Err("语音检测组件下载不完整。".to_string());
+        }
+        response
+            .bytes()
+            .await
+            .map_err(|err| format!("读取语音检测组件失败：{err}"))
+    };
+    let vad = tokio::select! {
+        result = download_vad => result?,
+        _ = wait_for_cancel(cancel) => return Err("已取消下载".into()),
+    };
+    let part = part.to_path_buf();
+    let destination = destination.to_path_buf();
+    let cancel = cancel.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        sensevoice::install(&part, &vad, &destination, &cancel)
+    })
+    .await
+    .map_err(|err| format!("安装模型失败：{err}"))?
 }
 
 async fn wait_for_cancel(cancel: &Arc<AtomicBool>) {
@@ -294,7 +347,10 @@ pub fn delete_model(state: &AppState, model_id: &str) -> AppResult<()> {
         return Err("模型正在下载中，请先取消下载后再删除。".into());
     }
     let path = state.store.models_dir().join(def.file_name);
-    if path.is_file() {
+    if model_id == sensevoice::MODEL_ID && path.is_dir() {
+        std::fs::remove_dir_all(&path).map_err(|e| format!("删除模型失败：{e}"))?;
+        sensevoice::clear_cache();
+    } else if path.is_file() {
         std::fs::remove_file(&path).map_err(|e| format!("删除模型失败：{e}"))?;
     }
     let part = state

@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeHtml, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { demoApi } from "./demo";
 import type {
@@ -60,6 +60,7 @@ export interface BackendApi {
   pickAudioFiles(): Promise<string[]>;
   pickModelFile(): Promise<string | null>;
   copyText(text: string): Promise<void>;
+  copyRichText(html: string, text: string): Promise<void>;
 }
 
 const AUDIO_EXTENSIONS = [
@@ -193,6 +194,7 @@ const tauriApi: BackendApi = {
     return Array.isArray(selected) ? selected[0] ?? null : selected;
   },
   copyText: (text) => writeText(text),
+  copyRichText: (html, text) => writeHtml(html, text),
 };
 
 const demoBridge: BackendApi = {
@@ -239,6 +241,16 @@ const demoBridge: BackendApi = {
     return files[0]?.name ?? null;
   },
   copyText: (text) => fallbackCopy(text),
+  copyRichText: async (html, text) => {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/html": new Blob([html], { type: "text/html" }),
+        "text/plain": new Blob([text], { type: "text/plain" }),
+      })]);
+    } catch {
+      await fallbackCopy(text);
+    }
+  },
 };
 
 export const api: BackendApi = isTauri ? tauriApi : demoBridge;

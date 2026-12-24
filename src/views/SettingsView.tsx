@@ -620,7 +620,7 @@ function TranscriptionPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         <div className="settings-card-head">
           <div>
             <h2>转写引擎</h2>
-            <p>把音频变成带时间戳的文字。本地 Whisper 完全离线；云端接口可选，但会上传音频。</p>
+            <p>把音频变成带时间戳的文字。本地模型下载后可离线运行。云端转写会上传音频。</p>
           </div>
           <span className={`status-badge tone-${bootstrap.transcriptionReady ? "accent" : "neutral"}`}>
             {bootstrap.transcriptionReady ? <CheckCircle2 size={11} aria-hidden="true" /> : <Info size={11} aria-hidden="true" />}
@@ -633,7 +633,7 @@ function TranscriptionPanel({ bootstrap }: { bootstrap: Bootstrap }) {
           value={engine}
           onChange={(value) => selectEngine(value as TranscriptionEngineKind)}
           options={[
-            { value: "local", label: "本地 Whisper（推荐）", icon: Cpu },
+            { value: "local", label: "本地转写（推荐）", icon: Cpu },
             { value: "cloud", label: "云端 Whisper API", icon: Cloud },
           ]}
         />
@@ -643,7 +643,7 @@ function TranscriptionPanel({ bootstrap }: { bootstrap: Bootstrap }) {
             <div className="settings-subsection">
               <div className="subsection-head">
                 <h3>本地模型</h3>
-                <span className="subsection-note">下载后保存在本机，可离线转写；Apple Silicon 上使用 Metal 加速。</span>
+                <span className="subsection-note">SenseVoice 适合中文录音和实时预览，Whisper 可用于多语言录音。</span>
               </div>
               {customActive ? (
                 <div className="inline-callout is-info">
@@ -652,7 +652,7 @@ function TranscriptionPanel({ bootstrap }: { bootstrap: Bootstrap }) {
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => update({ customModelPath: "" })}>改用目录模型</button>
                 </div>
               ) : null}
-              <div className="model-grid" role="radiogroup" aria-label="本地 Whisper 模型">
+              <div className="model-grid" role="radiogroup" aria-label="本地转写模型">
                 {bootstrap.models.map((model) => {
                   const mp = progress[model.id];
                   const downloading = mp?.status === "downloading";
@@ -750,7 +750,7 @@ function TranscriptionPanel({ bootstrap }: { bootstrap: Bootstrap }) {
               <Field
                 label="转写语言"
                 htmlFor="transcription-language"
-                hint={draft.language === "auto" ? "自动检测语言。中英混合时通常准确，但指定语言可提升专有名词与标点稳定性。" : "指定语言后，Whisper 会按该语言转写，避免短录音被误判为其他语言。"}
+                hint={draft.language === "auto" ? "自动判断录音语言。主要说普通话时可直接选择中文。" : "本地模型会按所选语言识别，避免短录音被误判。"}
               >
                 <select
                   id="transcription-language"
@@ -775,7 +775,7 @@ function TranscriptionPanel({ bootstrap }: { bootstrap: Bootstrap }) {
           <>
             <div className="inline-callout is-warning">
               <AlertTriangle size={15} aria-hidden="true" />
-              <p>云端转写会把音频上传到你选择的服务。对隐私敏感的内容建议使用本地 Whisper。</p>
+              <p>云端转写会把音频上传到你选择的服务。对隐私敏感的内容可使用本地转写。</p>
             </div>
             <div className="preset-pills cloud-presets" role="group" aria-label="云端转写平台">
               {bootstrap.sttPresets.map((preset) => (
@@ -1053,7 +1053,7 @@ function GeneralPanel({ bootstrap }: { bootstrap: Bootstrap }) {
             )
           }
           label="录音时显示实时转写预览"
-          description="使用本地 Whisper 约每 8 秒预览一段文字；结束后仍会用全量转写覆盖。关闭可降低录音时的 CPU 占用；云端转写始终在结束后开始。"
+          description="SenseVoice 在说话时更新预览，并在语音停顿后确认文字。关闭预览可降低录音时的 CPU 占用。"
         />
         <p className="settings-inline-note">
           <Info size={14} aria-hidden="true" />
@@ -1119,7 +1119,7 @@ function GeneralPanel({ bootstrap }: { bootstrap: Bootstrap }) {
           </button>
         </div>
         <ul className="privacy-list">
-          <li><ShieldCheck size={15} aria-hidden="true" /><span><strong>本地转写：</strong>音频只在本机由 whisper.cpp 处理，模型下载完成后可离线使用。</span></li>
+          <li><ShieldCheck size={15} aria-hidden="true" /><span><strong>本地转写：</strong>音频只在本机处理，模型下载完成后可离线使用。</span></li>
           <li><Sparkles size={15} aria-hidden="true" /><span><strong>Agent 纪要：</strong>只有转写文本会发送给你在设置中选择的平台；是否用于训练取决于该平台的政策。</span></li>
           <li><KeyRound size={15} aria-hidden="true" /><span><strong>API Key：</strong>优先保存在系统钥匙串，不可用时回退到权限为 0600 的本机文件；界面与导出文件永远不会包含 Key。</span></li>
         </ul>
@@ -1130,12 +1130,12 @@ function GeneralPanel({ bootstrap }: { bootstrap: Bootstrap }) {
           <BrandMark size={44} />
           <div>
             <h2>声笺 Sonora <span className="about-version">v{bootstrap.appVersion}</span></h2>
-            <p>把声音写成纸面。录下来，剩下的交给本地 Whisper 和你的 Agent。</p>
+            <p>把声音写成纸面。录下来，剩下的交给本地转写模型和你的 Agent。</p>
           </div>
         </div>
         <div className="about-tags">
           <span>Rust · Tauri 2</span>
-          <span>whisper.cpp (whisper-rs)</span>
+          <span>SenseVoice · Whisper</span>
           <span>外部音频 / 内部音频 / 导入</span>
           <span>14 个 Agent 预设 + 命令行 Agent</span>
           <span>本地优先</span>

@@ -1,7 +1,7 @@
 [package]
 name = "sonora"
-version = "0.1.0"
-description = "声笺 Sonora — 录下来，剩下的交给本地 Whisper 和你的 Agent。"
+version = "0.1.1"
+description = "声笺 Sonora — 录下来，剩下的交给本地转写模型和你的 Agent。"
 authors = ["Sonora"]
 edition = "2021"
 rust-version = "1.88"
@@ -31,6 +31,10 @@ chrono = { version = "0.4", features = ["serde"] }
 num_cpus = "1"
 shell-words = "1.1"
 zhhz = "0.8.2"
+sherpa-onnx = "=2.0.4"
+tar = "0.4"
+bzip2 = "0.6"
+sha2 = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6.3", features = ["apple-native"] }

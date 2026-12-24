@@ -55,6 +55,7 @@ export interface Topic {
   title: string;
   timestamp?: string | null;
   points: string[];
+  discussion?: string | null;
 }
 
 export interface Quote {
@@ -215,6 +216,7 @@ export interface LiveTranscriptPreview {
   startMs: number;
   endMs: number;
   text: string;
+  partial?: boolean;
 }
 
 export interface RecordingStartInfo {

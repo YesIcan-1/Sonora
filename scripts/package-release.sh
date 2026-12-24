@@ -8,13 +8,13 @@
 # Cargo's own default deployment target on this toolchain is already 14.2, and compiling
 # with `cargo build --release --bins --features tauri/custom-protocol` directly works.
 #
-# Only one installer is published: Release/Sonora-<version>-macOS-arm64.dmg.
+# Each build produces Release/Sonora-<version>-macOS-arm64.dmg.
 # The .app bundle is assembled in a temporary directory, signed, verified, packed into the
-# DMG and then removed, so Release/ never accumulates duplicate installers.
+# DMG and then removed.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-VERSION="0.1.0"
+VERSION="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
 DMG_NAME="Sonora-${VERSION}-macOS-arm64.dmg"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -24,7 +24,7 @@ DMG_ROOT="$WORK/dmg"
 mkdir -p "$DMG_ROOT"
 
 echo "▸ Building frontend…"
-pnpm build
+pnpm --config.verify-deps-before-run=false build
 
 echo "▸ Building release binary…"
 (cd src-tauri && env -u MACOSX_DEPLOYMENT_TARGET -u RUSTFLAGS cargo build --release --bins --features tauri/custom-protocol)
@@ -35,7 +35,7 @@ cp src-tauri/target/release/sonora "$APP/Contents/MacOS/sonora"
 chmod +x "$APP/Contents/MacOS/sonora"
 cp src-tauri/icons/icon.icns "$APP/Contents/Resources/icon.icns"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -48,8 +48,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>com.sonora.desktop</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key><string>14.2</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -73,11 +73,10 @@ cp -R "$APP" "$DMG_ROOT/Sonora.app"
 ln -s /Applications "$DMG_ROOT/Applications"
 hdiutil create -volname "Sonora" -srcfolder "$DMG_ROOT" -ov -format UDZO "$WORK/$DMG_NAME" >/dev/null
 
-# Publish exactly one installer: clear old artifacts only after the new DMG is ready.
-rm -rf Release
+# Publish the current installer after signing and packaging succeed.
 mkdir -p Release
 mv "$WORK/$DMG_NAME" "Release/$DMG_NAME"
 
 echo "▸ Done:"
-ls -lh Release/
+ls -lh "Release/$DMG_NAME"
 shasum -a 256 "Release/$DMG_NAME"

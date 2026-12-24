@@ -142,7 +142,7 @@ pub async fn start_recording(
     let live_model_path = if settings.live_preview
         && settings.transcription.engine == TranscriptionEngineKind::Local
     {
-        crate::transcribe::resolve_local_model_path(&settings, &state.store.models_dir())
+        crate::transcribe::resolve_local_model(&settings, &state.store.models_dir())
     } else {
         None
     };

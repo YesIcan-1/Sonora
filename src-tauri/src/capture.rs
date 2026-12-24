@@ -242,7 +242,7 @@ pub fn start_capture_thread(
     source: SourceKind,
     include_mic: bool,
     wav_path: PathBuf,
-    live_model_path: Option<PathBuf>,
+    live_model_path: Option<transcribe::LocalModel>,
     language: String,
 ) -> AppResult<ActiveRecording> {
     let plan = plan_targets(&source, include_mic)?;
@@ -359,7 +359,7 @@ fn run_capture_loop(
     plan: TargetPlan,
     info: RecordingStartInfo,
     wav_path: PathBuf,
-    live_model_path: Option<PathBuf>,
+    live_model_path: Option<transcribe::LocalModel>,
     language: String,
     stop: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
@@ -431,7 +431,7 @@ fn run_capture_loop(
         }
     };
 
-    // Live preview thread (local Whisper only).
+    // Local preview never blocks the capture stream.
     let mut live_tx: Option<mpsc::Sender<LivePreviewMessage>> = None;
     let mut live_handle: Option<JoinHandle<()>> = None;
     if let Some(model_path) = live_model_path {
@@ -439,8 +439,27 @@ fn run_capture_loop(
         live_tx = Some(tx);
         let app_live = app.clone();
         let abort_live = live_abort.clone();
-        live_handle = Some(std::thread::spawn(move || {
-            run_live_preview(app_live, model_path, language, rx, abort_live);
+        live_handle = Some(std::thread::spawn(move || match model_path {
+            transcribe::LocalModel::Whisper(path) => {
+                run_whisper_preview(app_live, path, language, rx, abort_live);
+            }
+            transcribe::LocalModel::SenseVoice(path) => {
+                match crate::sensevoice::LivePreview::new(&path, &language) {
+                    Ok(mut preview) => {
+                        while let Ok(message) = rx.recv() {
+                            if abort_live.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            preview.accept(&message.0, &abort_live, |update| {
+                                if !abort_live.load(Ordering::Relaxed) {
+                                    let _ = app_live.emit("recording:live", update);
+                                }
+                            });
+                        }
+                    }
+                    Err(err) => eprintln!("[sonora] live preview unavailable: {err}"),
+                }
+            }
         }));
     }
 
@@ -600,7 +619,7 @@ fn run_capture_loop(
     })
 }
 
-fn run_live_preview(
+fn run_whisper_preview(
     app: AppHandle,
     model_path: PathBuf,
     language: String,
@@ -634,6 +653,7 @@ fn run_live_preview(
                                 start_ms,
                                 end_ms,
                                 text,
+                                partial: false,
                             },
                         );
                     }
