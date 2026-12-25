@@ -20,6 +20,7 @@ interface MiniSnapshot {
   active: boolean;
   info: MiniInfo | null;
   paused: boolean;
+  preview?: { text: string } | null;
 }
 
 interface Tick {
@@ -56,6 +57,7 @@ export default function MiniRecorder() {
   const [level, setLevel] = useState(isTauri ? 0 : 0.42);
   const [paused, setPaused] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [preview, setPreview] = useState(isTauri ? "" : "今天先确认项目进度和下一步安排。");
   const [busy, setBusy] = useState<"pause" | "stop" | "restore" | null>(null);
 
   const pausedRef = useRef(paused);
@@ -68,7 +70,8 @@ export default function MiniRecorder() {
   useEffect(() => {
     if (!isTauri) return;
     let disposed = false;
-    let unlisten: (() => void) | undefined;
+    const unlisten: (() => void)[] = [];
+    let gotPreview = false;
     let gotTick = false;
     void (async () => {
       try {
@@ -76,6 +79,7 @@ export default function MiniRecorder() {
         if (!disposed && snapshot.info) {
           setInfo(snapshot.info);
           if (!gotTick) setPaused(snapshot.paused);
+          if (!gotPreview) setPreview(snapshot.preview?.text ?? "");
         }
       } catch {
         // The window is destroyed by the backend once recording ends.
@@ -89,14 +93,21 @@ export default function MiniRecorder() {
           setPaused(event.payload.paused);
         });
         if (disposed) stopListening();
-        else unlisten = stopListening;
+        else unlisten.push(stopListening);
+        const stopPreview = await listen<{ text: string }>("recording:live", ({ payload }) => {
+          if (disposed || !payload.text.trim()) return;
+          gotPreview = true;
+          setPreview(payload.text);
+        });
+        if (disposed) stopPreview();
+        else unlisten.push(stopPreview);
       } catch {
         // Ignore: the monitor will tear the window down when the session ends.
       }
     })();
     return () => {
       disposed = true;
-      unlisten?.();
+      unlisten.forEach((stop) => stop());
     };
   }, []);
 
@@ -243,6 +254,11 @@ export default function MiniRecorder() {
           </button>
         </div>
       </div>
+      {info?.livePreview && !saved ? (
+        <p className="mini-preview" aria-live="polite" title={preview || undefined}>
+          {preview || (paused ? "录音已暂停" : "正在等待语音…")}
+        </p>
+      ) : null}
     </div>
   );
 }

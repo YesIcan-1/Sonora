@@ -37,6 +37,14 @@ impl Store {
 
         let mut changed = false;
         for record in &mut records {
+            let record_dir = library_dir.join(sanitize_id(&record.id));
+            let has_audio = ["audio.wav", "audio.m4a"]
+                .iter()
+                .any(|name| record_dir.join(name).is_file());
+            if record.has_audio != has_audio {
+                record.has_audio = has_audio;
+                changed = true;
+            }
             if record.status.is_busy() {
                 record.status = RecordingStatus::Failed;
                 record.error = Some("上次处理被意外中断，点击重试可以继续。".into());
@@ -130,6 +138,27 @@ impl Store {
 
     pub fn audio_path(&self, id: &str) -> PathBuf {
         self.record_dir(id).join("audio.wav")
+    }
+
+    pub fn compressed_audio_path(&self, id: &str) -> PathBuf {
+        self.record_dir(id).join("audio.m4a")
+    }
+
+    pub fn stored_audio_path(&self, id: &str) -> Option<PathBuf> {
+        [self.audio_path(id), self.compressed_audio_path(id)]
+            .into_iter()
+            .find(|path| path.is_file())
+    }
+
+    pub fn remove_audio(&self, id: &str) -> AppResult<()> {
+        for path in [self.audio_path(id), self.compressed_audio_path(id)] {
+            match fs::remove_file(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("删除音频文件失败：{error}")),
+            }
+        }
+        Ok(())
     }
 
     pub fn transcript_path(&self, id: &str) -> PathBuf {
@@ -307,6 +336,16 @@ mod tests {
         assert_eq!(store.load_minutes("rec-1").unwrap().title, "标题");
         store.save_waveform("rec-1", &[0.1, 0.9, 0.4]).unwrap();
         assert_eq!(store.load_waveform("rec-1"), vec![0.1, 0.9, 0.4]);
+
+        fs::write(store.compressed_audio_path("rec-1"), b"m4a").unwrap();
+        assert!(store
+            .stored_audio_path("rec-1")
+            .unwrap()
+            .ends_with("audio.wav"));
+        store.remove_audio("rec-1").unwrap();
+        assert!(store.stored_audio_path("rec-1").is_none());
+        assert!(store.load_transcript("rec-1").is_some());
+        assert!(store.load_minutes("rec-1").is_some());
 
         let removed = store.remove("rec-1").unwrap();
         assert!(removed.is_some());

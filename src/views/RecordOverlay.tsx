@@ -28,7 +28,7 @@ import { Kbd, Modal, Spinner, Switch } from "../components/ui";
 type Phase = "setup" | "starting" | "recording";
 
 const SOURCE_OPTIONS: { value: "microphone" | "system"; title: string; desc: string; icon: typeof Mic }[] = [
-  { value: "microphone", title: "外部音频", desc: "用这台 Mac 的内建麦克风录制现场谈话、课程或你的发言", icon: Mic },
+  { value: "microphone", title: "外部音频", desc: "使用系统选定的麦克风录制现场谈话、课程或你的发言", icon: Mic },
   { value: "system", title: "内部音频", desc: "录制腾讯会议、腾讯视频、网课等电脑里播放的声音，可同时录入你的麦克风", icon: Monitor },
 ];
 
@@ -389,7 +389,7 @@ export default function RecordOverlay({
   const canShowInlineDownload = canDownloadInline && currentModel && !bootstrap.transcriptionReady;
 
   const modeDetail = useMemo(() => {
-    if (source === "microphone") return "内建麦克风优先";
+    if (source === "microphone") return "使用系统输入设备";
     return includeMic ? "内部音频 + 我的麦克风" : "仅内部音频";
   }, [source, includeMic]);
 
@@ -447,7 +447,7 @@ export default function RecordOverlay({
                     <span className="source-card-desc">{opt.desc}</span>
                     <span className="meeting-status">
                       <span className="status-dot is-idle" aria-hidden="true" />
-                      {opt.value === "microphone" ? "内建麦克风优先" : "回环录制 · 无需声卡"}
+                      {opt.value === "microphone" ? "使用系统输入设备" : "回环录制 · 无需声卡"}
                     </span>
                     <span className={`source-card-check${selected ? " is-selected" : ""}`} aria-hidden="true">
                       {selected ? <Check size={12} strokeWidth={3} /> : null}
@@ -469,7 +469,7 @@ export default function RecordOverlay({
               </div>
             ) : (
               <div className="record-option-card is-simple">
-                <span className="record-mode-chip"><Mic size={12} aria-hidden="true" />内建麦克风优先 · 自动增益 · 约 1.9 MB/分钟</span>
+                <span className="record-mode-chip"><Mic size={12} aria-hidden="true" />多通道识别优化 · 自动增益 · 压缩存储</span>
               </div>
             )}
 
@@ -590,7 +590,7 @@ export default function RecordOverlay({
                 {info?.includesSystemAudio ? <Video size={13} aria-hidden="true" /> : <Mic size={13} aria-hidden="true" />}
                 {recordingSourceLabel}
                 <span className="record-mode-sep" aria-hidden="true">·</span>
-                {info?.source === "microphone" ? "麦克风" : info?.includesMicrophone ? "含我的麦克风" : "仅内部音频"}
+                {info?.source === "microphone" ? (info.inputChannels && info.inputChannels > 1 ? `${info.inputChannels} 通道麦克风` : "麦克风") : info?.includesMicrophone ? "含我的麦克风" : "仅内部音频"}
               </span>
               <span className="record-live-badge">
                 <span className={`rec-dot${paused ? " is-paused" : ""}`} aria-hidden="true" />

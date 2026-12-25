@@ -497,10 +497,23 @@ pub fn render_html(doc: &MinutesDocument, meta: &ExportMeta<'_>) -> String {
 }
 
 pub fn write_export(path: &Path, content: &str) -> AppResult<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("无法创建导出目录：{e}"))?;
-    }
-    fs::write(path, content.as_bytes()).map_err(|e| format!("写入导出文件失败：{e}"))
+    write_export_bytes(path, content.as_bytes())
+}
+
+pub fn write_export_bytes(path: &Path, content: &[u8]) -> AppResult<()> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| format!("无法创建导出目录：{e}"))?;
+    let mut file =
+        tempfile::NamedTempFile::new_in(parent).map_err(|e| format!("无法创建导出文件：{e}"))?;
+    file.write_all(content)
+        .map_err(|e| format!("写入导出文件失败：{e}"))?;
+    file.persist(path)
+        .map_err(|e| format!("保存导出文件失败：{e}"))?;
+    Ok(())
 }
 
 pub fn sanitize_filename(title: &str) -> String {

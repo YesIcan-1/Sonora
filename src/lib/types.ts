@@ -227,6 +227,7 @@ export interface RecordingStartInfo {
   includesSystemAudio: boolean;
   includesMicrophone: boolean;
   livePreview: boolean;
+  inputChannels?: number;
 }
 
 export interface RecordingDetail {
@@ -303,7 +304,13 @@ export interface AppEvents {
   "mini:recording-failed": string;
 }
 
-export type ExportFormat = "html" | "markdown";
+export type ExportFormat = "html" | "markdown" | "docx";
+
+export interface StorageUsage {
+  totalBytes: number;
+  audioBytes: number;
+  modelBytes: number;
+}
 
 export interface ExportResult {
   path: string;

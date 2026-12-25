@@ -152,7 +152,7 @@ export default function HomeView() {
           // export already succeeded
         }
       }
-      toast(format === "html" ? "已导出网页" : "已导出 Markdown", "success");
+      toast({ html: "已导出网页", markdown: "已导出 Markdown", docx: "已导出Word" }[format], "success");
     } catch (err) {
       toast(errorMessage(err), "error");
     }
@@ -367,6 +367,7 @@ export default function HomeView() {
                           items={[
                             { id: "open", label: "打开纪要", icon: ArrowUpRight, onSelect: open },
                             { id: "rename", label: "重命名", icon: Pencil, onSelect: () => openRename(record) },
+                            { id: "export-word", label: "导出Word", icon: FileText, disabled: !hasMinutes, separatorBefore: true, onSelect: () => void exportFromCard(record, "docx") },
                             { id: "export-html", label: "导出网页 HTML", icon: FileDown, disabled: !hasMinutes, separatorBefore: true, onSelect: () => void exportFromCard(record, "html") },
                             { id: "export-md", label: "导出 Markdown", icon: FileText, disabled: !hasMinutes, onSelect: () => void exportFromCard(record, "markdown") },
                             { id: "delete", label: "删除录音", icon: Trash2, danger: true, separatorBefore: true, onSelect: () => void askDelete(record) },

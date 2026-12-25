@@ -1100,11 +1100,6 @@
   }
 }
 
-.minutes-detail-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 10px;
-}
 .minutes-article {
   width: min(100%, 800px);
   margin-inline: auto;

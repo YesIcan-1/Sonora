@@ -5,6 +5,7 @@ mod commands;
 mod export;
 mod jobs;
 mod menu;
+mod mic;
 mod mini;
 mod minutes;
 mod model_manager;
@@ -16,6 +17,7 @@ mod shortcuts;
 mod state;
 mod store;
 mod transcribe;
+mod word;
 
 use state::AppState;
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -58,6 +60,7 @@ pub fn run() {
             shortcuts::apply_global_shortcuts(app.handle(), &state, &settings.shortcuts)
                 .map_err(setup_error)?;
             mini::spawn_monitor(app.handle().clone(), state.clone());
+            jobs::compact_saved_audio(app.handle().clone(), state);
 
             Ok(())
         })
@@ -88,6 +91,9 @@ pub fn run() {
             commands::import_audio,
             commands::get_recording,
             commands::delete_recording,
+            commands::delete_recording_audio,
+            commands::storage_usage,
+            commands::has_saved_key,
             commands::rename_recording,
             commands::set_action_done,
             commands::save_transcript,

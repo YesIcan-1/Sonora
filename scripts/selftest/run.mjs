@@ -176,6 +176,7 @@ async function main() {
     if (!fs.existsSync(mdExport) || !fs.readFileSync(mdExport, "utf8").includes("# 集成测试周会纪要")) {
       hostFailures.push("Markdown export missing or lacks title");
     }
+    if (!fs.existsSync(path.join(exportsDir, "minutes.docx"))) hostFailures.push("Word export missing");
     if (fs.existsSync(path.join(dataDir, "models", "ggml-small.bin.part"))) {
       hostFailures.push("cancelled download left a .part file behind");
     }
@@ -208,7 +209,7 @@ async function main() {
       removeIfExists(modelsDir);
       if (modelsBackedUp) fs.renameSync(modelsBackup, modelsDir);
       // Clean the test-only keychain entry if the keyring backend accepted it.
-      for (const service of ["com.sonora.selftest", "com.sonora.desktop"]) {
+      for (const service of ["com.sonora.selftest"]) {
         spawnSync("/usr/bin/security", ["delete-generic-password", "-s", service, "-a", "agent:custom"], { encoding: "utf8" });
       }
     }

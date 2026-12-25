@@ -122,6 +122,7 @@ export default function DetailView({ id }: { id: string }) {
   const [renameValue, setRenameValue] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [audioChanging, setAudioChanging] = useState(false);
   const requestSeq = useRef(0);
 
   const loadDetail = useCallback(async (showSpinner: boolean) => {
@@ -218,7 +219,7 @@ export default function DetailView({ id }: { id: string }) {
           // Export succeeded; opening the browser is a convenience.
         }
       }
-      toast(format === "html" ? (isTauri ? "已导出网页并在浏览器打开" : "已导出网页（演示下载）") : "已导出 Markdown", "success");
+      toast({ html: "已导出网页", markdown: "已导出 Markdown", docx: "已导出Word" }[format], "success");
     } catch (err) {
       toast(errorMessage(err), "error");
     }
@@ -286,20 +287,23 @@ export default function DetailView({ id }: { id: string }) {
     }
   };
 
-  const askDelete = async () => {
+  const deleteAudio = async () => {
+    if (busy || audioChanging) return;
     const ok = await confirm({
-      title: "删除这段录音？",
-      message: `「${displayTitle}」的本地音频、转写与纪要都会被删除，无法恢复。`,
-      confirmLabel: "删除",
+      title: "删除语音文件？",
+      message: "删除后无法播放或重新转写这段录音。已有转写和纪要仍可查看、编辑与导出。",
+      confirmLabel: "删除语音文件",
       tone: "danger",
     });
     if (!ok) return;
+    setAudioChanging(true);
     try {
-      await api.deleteRecording(id);
-      toast("录音已删除", "success");
-      navigateHome();
+      setDetail(await api.deleteRecordingAudio(id));
+      toast("已删除语音文件", "success");
     } catch (err) {
       toast(errorMessage(err), "error");
+    } finally {
+      setAudioChanging(false);
     }
   };
 
@@ -350,18 +354,19 @@ export default function DetailView({ id }: { id: string }) {
   }));
 
   const exportMenuItems = [
+    { id: "docx", label: "导出Word", icon: FileText, disabled: !minutes, onSelect: () => void exportFile("docx") },
     { id: "html", label: "导出网页 HTML…", icon: FileDown, disabled: !minutes, onSelect: () => void exportFile("html") },
     { id: "md", label: "导出 Markdown…", icon: FileText, disabled: !minutes, onSelect: () => void exportFile("markdown") },
   ];
 
   const moreMenuItems = [
     { id: "rename", label: "重命名", icon: Pencil, onSelect: openRename },
-    { id: "retranscribe", label: "重新转写", icon: RefreshCw, disabled: busy || !currentSummary.hasAudio, separatorBefore: true, onSelect: () => void startTranscribe() },
+    { id: "retranscribe", label: "重新转写", icon: RefreshCw, disabled: busy || audioChanging || !currentSummary.hasAudio, separatorBefore: true, onSelect: () => void startTranscribe() },
     { id: "regenerate", label: "重新生成纪要", icon: Sparkles, disabled: busy || !transcript, onSelect: () => void regenerate(null) },
     ...(isTauri && detail?.audioPath
       ? [{ id: "reveal", label: "在访达中显示音频", icon: FolderOpen, separatorBefore: true, onSelect: () => void api.revealPath(detail.audioPath).catch((err) => toast(errorMessage(err), "error")) }]
       : []),
-    { id: "delete", label: "删除录音", icon: Trash2, danger: true, separatorBefore: !isTauri, onSelect: () => void askDelete() },
+    { id: "delete-audio", label: "删除语音文件", icon: Trash2, danger: true, separatorBefore: true, disabled: busy || audioChanging || !currentSummary.hasAudio, onSelect: () => void deleteAudio() },
   ];
 
   return (
@@ -506,7 +511,7 @@ export default function DetailView({ id }: { id: string }) {
               templates={templates}
               togglingIds={togglingIds}
               onToggleAction={(actionId, done) => void toggleAction(actionId, done)}
-              onSeek={jumpTo}
+              onSeek={currentSummary.hasAudio ? jumpTo : undefined}
               onRegenerate={() => void regenerate(null)}
               onExportHtml={() => void exportFile("html")}
               regenerating={busy}
@@ -558,7 +563,7 @@ export default function DetailView({ id }: { id: string }) {
             busy={busy}
             currentMs={player.currentMs}
             playing={player.playing}
-            onSeek={jumpTo}
+            onSeek={currentSummary.hasAudio ? jumpTo : undefined}
             onSave={saveTranscript}
             onStartTranscribe={() => void startTranscribe()}
           />

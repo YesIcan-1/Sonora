@@ -156,7 +156,7 @@ try {
     await page.getByRole("tab", { name: "纪要预览", exact: true }).click();
   });
 
-  await step("Detail: Word-ready article for historical minutes", async () => {
+  await step("Detail: article and Word export entry", async () => {
     const tabs = page.getByRole("tablist", { name: "纪要内容视图" });
     const names = await tabs.getByRole("tab").allTextContents();
     record(names[0].includes("纪要预览") && names[1].includes("纪要详细") && names[2].includes("转写"), "detail lists preview, article and transcript in order");
@@ -164,16 +164,10 @@ try {
     const article = page.locator(".minutes-article");
     record((await article.locator("h3").allTextContents()).some((heading) => heading.includes("讨论情况")), "historical minutes render as an article");
     record((await article.locator("p").count()) > 3, "article displays discussion paragraphs and decisions");
-    await page.getByRole("button", { name: "复制到 Word" }).click();
-    await page.waitForFunction(() => document.querySelector(".toast-viewport")?.textContent?.includes("已复制纪要正文"));
-    const clip = await page.evaluate(async () => {
-      const [item] = await navigator.clipboard.read();
-      return {
-        html: await (await item.getType("text/html")).text(),
-        text: await (await item.getType("text/plain")).text(),
-      };
-    });
-    record(clip.html.includes("<h2") && clip.html.includes("<p>") && clip.text.includes("讨论情况") && !clip.text.startsWith("#"), "Word copy provides clean HTML and plain text");
+    record(await page.getByRole("button", { name: "复制到 Word" }).count() === 0, "article contains no Word copy button");
+    await page.getByRole("button", { name: "导出", exact: true }).click();
+    record(await page.getByRole("menuitem", { name: "导出Word" }).isVisible(), "Word export is in the export menu");
+    await page.keyboard.press("Escape");
     await shot(page, "detail-minutes-article");
     await tabs.getByRole("tab", { name: "纪要预览", exact: true }).click();
   });
@@ -302,6 +296,7 @@ try {
     await page.locator(".sidebar-item").nth(1).click();
     await page.waitForSelector(".settings-view");
     await page.getByRole("tab", { name: "Agent 与纪要" }).click();
+    record(await page.locator("#agent-api-key").getAttribute("placeholder") === "********", "saved Agent key is shown as a mask");
     await page.getByRole("button", { name: "测试连接" }).click();
     await page.waitForSelector(".test-result.is-ok", { timeout: 4000 });
     record((await page.locator(".test-result.is-ok").innerText()).includes("连接成功"), "test connection shows inline success");
@@ -373,6 +368,8 @@ try {
     record((await page.locator(".customized-dot").count()) === 0, "reset all restores default shortcuts");
 
     await page.getByRole("tab", { name: "通用" }).click();
+    await page.getByText(/存储占用 .*音频 .*模型/).waitFor();
+    record(true, "general settings show local storage use");
     await page.waitForSelector(".settings-card .switch");
     const liveSwitch = page.locator(".settings-card .switch").first();
     await liveSwitch.click();
@@ -497,7 +494,7 @@ try {
   // ──────────────────────── Floating recording status pill ────────────────────────
   await step("Mini recorder floating pill (browser preview)", async () => {
     const mctx = await browser.newContext({
-      viewport: { width: 368, height: 68 },
+      viewport: { width: 368, height: 116 },
       deviceScaleFactor: 2,
       colorScheme: "dark",
     });
@@ -515,6 +512,7 @@ try {
     const timer1 = await mp.locator(".mini-timer").innerText();
     record(/^00:4\d$/.test(timer1), "mini pill shows running timer", timer1);
     record((await mp.locator(".mini-sub").innerText()).includes("正在录音 · 腾讯会议"), "mini pill shows recording state and source");
+    record((await mp.locator(".mini-preview").innerText()).includes("项目进度"), "mini shows the current speech preview");
     record((await mp.locator(".mini-bars i").count()) === 6, "mini pill renders live level bars");
     await mp.waitForTimeout(420);
     const timer2 = await mp.locator(".mini-timer").innerText();
@@ -536,6 +534,22 @@ try {
     await mp.waitForTimeout(560);
     record((await mp.locator(".mini-sub").innerText()).includes("已保存"), "mini pill shows saved state after finishing in preview");
     await mctx.close();
+  });
+
+  await step("Delete only the source audio", async () => {
+    const actx = await newContext();
+    const ap = await openApp(actx, "", "audio-only");
+    await ap.locator(".recording-card .card-open").first().click();
+    await ap.waitForSelector(".report-cover");
+    await ap.getByRole("button", { name: "更多操作", exact: true }).click();
+    record(await ap.getByRole("menuitem", { name: /压缩音频|删除原语音文件|删除录音/ }).count() === 0, "detail only offers source-audio deletion");
+    await ap.getByRole("menuitem", { name: "删除语音文件" }).click();
+    await ap.getByRole("button", { name: "删除语音文件", exact: true }).click();
+    await ap.waitForFunction(() => document.querySelector(".toast-viewport")?.textContent?.includes("已删除语音文件"));
+    record(await ap.locator(".report-cover").isVisible() && await ap.locator(".detail-player").count() === 0, "deleting source audio keeps minutes and hides the player");
+    await ap.getByRole("tab", { name: /转写/ }).click();
+    record(await ap.locator(".segment-row").count() > 0, "deleting source audio keeps the transcript");
+    await actx.close();
   });
 
   // ───────────────────────────── Narrow window ─────────────────────────────

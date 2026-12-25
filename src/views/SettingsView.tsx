@@ -39,6 +39,7 @@ import type {
   ModelInfo,
   ModelProgress,
   SavePreferencesPayload,
+  StorageUsage,
   TranscriptionConfig,
   TranscriptionEngineKind,
 } from "../lib/types";
@@ -51,6 +52,21 @@ const TABS = [
 ];
 
 const STT_PRESET_DEFAULT_KEY = "openai_whisper";
+const KEY_MASK = "********";
+
+function useSavedKey(providerId: string, savedProviderId: string, saved: boolean, cloud: boolean) {
+  const [checked, setChecked] = useState<{ providerId: string; saved: boolean } | null>(null);
+  useEffect(() => {
+    if (providerId === savedProviderId) return;
+    let cancelled = false;
+    setChecked(null);
+    void api.hasSavedKey(providerId, cloud).then((hasKey) => {
+      if (!cancelled) setChecked({ providerId, saved: hasKey });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [providerId, savedProviderId, cloud]);
+  return providerId === savedProviderId ? saved : checked?.providerId === providerId && checked.saved;
+}
 
 export default function SettingsView({ initialTab }: { initialTab: SettingsTab }) {
   const { bootstrap } = useApp();
@@ -65,7 +81,6 @@ export default function SettingsView({ initialTab }: { initialTab: SettingsTab }
       <header className="settings-header" data-tauri-drag-region>
         <div data-tauri-drag-region>
           <h1 data-tauri-drag-region>设置</h1>
-          <p data-tauri-drag-region>只保留必要的选项：用哪个 Agent 整理、用什么转写、按什么键。</p>
         </div>
       </header>
       <div className="settings-tabs-row">
@@ -125,7 +140,7 @@ function AgentPanel({ bootstrap }: { bootstrap: Bootstrap }) {
 
   const preset = presets.find((p) => p.id === agent.providerId);
   const savedProviderId = bootstrap.settings.agent.providerId;
-  const hasStoredKey = agent.providerId === savedProviderId && bootstrap.secrets.agent;
+  const hasStoredKey = useSavedKey(agent.providerId, savedProviderId, bootstrap.secrets.agent, false);
   const isCli = agent.kind === "cli";
 
   const selectPreset = (next: AgentPreset) => {
@@ -349,7 +364,7 @@ function AgentPanel({ bootstrap }: { bootstrap: Bootstrap }) {
               optional={!agent.requiresKey}
               hint={
                 <>
-                  优先保存在系统钥匙串，不会显示在界面上
+                  优先保存在系统钥匙串。星号表示已配置，输入新值可替换
                   {preset?.envVar ? <>；也可以设置环境变量 <code>{preset.envVar}</code></> : null}。
                   {!agent.requiresKey ? " 本地或自建服务可留空。" : ""}
                 </>
@@ -364,7 +379,7 @@ function AgentPanel({ bootstrap }: { bootstrap: Bootstrap }) {
                     type="password"
                     value={apiKey}
                     onChange={(e) => { setApiKey(e.target.value); setClearKey(false); setTestResult(null); setError(null); }}
-                    placeholder={hasStoredKey && !clearKey ? "已安全保存 · 留空则不修改" : agent.requiresKey ? "粘贴 API Key" : "本地服务可留空"}
+                    placeholder={hasStoredKey && !clearKey ? KEY_MASK : ""}
                     autoComplete="new-password"
                     spellCheck={false}
                   />
@@ -486,7 +501,7 @@ function TranscriptionPanel({ bootstrap }: { bootstrap: Bootstrap }) {
 
   const sttPreset = bootstrap.sttPresets.find((p) => p.id === draft.cloudProviderId) ?? bootstrap.sttPresets[0];
   const savedSttProvider = bootstrap.settings.transcription.cloudProviderId;
-  const hasStoredCloudKey = draft.cloudProviderId === savedSttProvider && bootstrap.secrets.cloudStt;
+  const hasStoredCloudKey = useSavedKey(draft.cloudProviderId, savedSttProvider, bootstrap.secrets.cloudStt, true);
 
   const update = (patch: Partial<TranscriptionConfig>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -819,7 +834,7 @@ function TranscriptionPanel({ bootstrap }: { bootstrap: Bootstrap }) {
                 optional={!sttPreset?.requiresKey}
                 hint={
                   <>
-                    优先保存在系统钥匙串，不会显示在界面上
+                    优先保存在系统钥匙串。星号表示已配置，输入新值可替换
                     {sttPreset?.envVar ? <>；也可以设置环境变量 <code>{sttPreset.envVar}</code></> : null}。
                   </>
                 }
@@ -833,7 +848,7 @@ function TranscriptionPanel({ bootstrap }: { bootstrap: Bootstrap }) {
                       type="password"
                       value={cloudKey}
                       onChange={(e) => { setCloudKey(e.target.value); setClearCloudKey(false); setError(null); }}
-                      placeholder={hasStoredCloudKey && !clearCloudKey ? "已安全保存 · 留空则不修改" : sttPreset?.requiresKey ? "粘贴 API Key" : "可留空"}
+                      placeholder={hasStoredCloudKey && !clearCloudKey ? KEY_MASK : ""}
                       autoComplete="new-password"
                       spellCheck={false}
                     />
@@ -1032,6 +1047,19 @@ function GeneralPanel({ bootstrap }: { bootstrap: Bootstrap }) {
     }
   };
 
+  const [usage, setUsage] = useState<StorageUsage | null>(null);
+  const [usageError, setUsageError] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void api.storageUsage().then((next) => {
+      if (!cancelled) {
+        setUsage(next);
+        setUsageError(false);
+      }
+    }).catch(() => { if (!cancelled) setUsageError(true); });
+    return () => { cancelled = true; };
+  }, [bootstrap.models, liveRecordings]);
+
   const recordingsCount = liveRecordings.length;
   const sources = Array.from(new Set(liveRecordings.map((r) => r.source)));
 
@@ -1041,7 +1069,7 @@ function GeneralPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         <div className="settings-card-head">
           <div>
             <h2>录音与预览</h2>
-            <p>控制录音时的实时转写预览。声笺默认使用这台 Mac 的内建麦克风并自动增益，文件保持 16 kHz 单声道（约 1.9 MB/分钟）。</p>
+            <p>控制录音时的实时转写预览。声笺使用系统选定的输入设备并自动增益，录音处理后以约 32 kbps 的单声道 M4A 保存。</p>
           </div>
         </div>
         <Switch
@@ -1102,13 +1130,18 @@ function GeneralPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         <div className="settings-card-head">
           <div>
             <h2>本机数据</h2>
-            <p>录音、转写、纪要与模型都保存在本机。声笺没有账户系统，也不会上传音频到自己的服务器。</p>
+            <p>语音首次转写成功后自动压缩为 M4A。可在纪要详情的「更多操作」中删除语音文件。</p>
           </div>
         </div>
         <div className="data-path-card">
           <div className="data-path-copy">
             <span className="data-path-label">数据目录</span>
             <code>{bootstrap.dataDir}</code>
+            <span className="data-path-meta" aria-live="polite">
+              {usageError ? "暂时无法读取存储占用" : usage
+                ? `存储占用 ${formatByteSize(usage.totalBytes)} · 音频 ${formatByteSize(usage.audioBytes)} · 模型 ${formatByteSize(usage.modelBytes)}`
+                : "正在统计存储占用…"}
+            </span>
             <span className="data-path-meta">
               已保存 {recordingsCount} 条录音{sources.length ? ` · 来源：${sources.map((s) => SOURCE_LABEL[s]).join("、")}` : ""}
             </span>

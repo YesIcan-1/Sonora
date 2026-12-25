@@ -39,7 +39,7 @@ export default function TranscriptPanel({
   busy: boolean;
   currentMs: number;
   playing: boolean;
-  onSeek: (ms: number) => void;
+  onSeek?: (ms: number) => void;
   onSave: (segments: TranscriptSegment[]) => Promise<boolean>;
   onStartTranscribe: () => void;
 }) {
@@ -246,7 +246,7 @@ export default function TranscriptPanel({
         {editing ? (
           draft.map((seg, index) => (
             <div key={index} className="segment-row is-editing">
-              <button type="button" className="segment-time" onClick={() => onSeek(seg.startMs)} title="跳转到这段录音">
+              <button type="button" className="segment-time" onClick={() => onSeek?.(seg.startMs)} disabled={!onSeek} title={onSeek ? "跳转到这段录音" : undefined}>
                 {formatClock(seg.startMs)}
               </button>
               <textarea
@@ -277,7 +277,7 @@ export default function TranscriptPanel({
                 onClick={() => {
                   if (editing) return;
                   if (window.getSelection()?.toString()) return;
-                  onSeek(seg.startMs);
+                  onSeek?.(seg.startMs);
                 }}
               >
                 <button
@@ -285,10 +285,11 @@ export default function TranscriptPanel({
                   className="segment-time"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onSeek(seg.startMs);
+                    onSeek?.(seg.startMs);
                   }}
-                  aria-label={`跳转到 ${formatClock(seg.startMs)}`}
-                  title="点击跳转到这段录音"
+                  disabled={!onSeek}
+                  aria-label={onSeek ? `跳转到 ${formatClock(seg.startMs)}` : undefined}
+                  title={onSeek ? "点击跳转到这段录音" : undefined}
                 >
                   {formatClock(seg.startMs)}
                 </button>

@@ -244,6 +244,8 @@ pub struct RecordingStartInfo {
     pub includes_system_audio: bool,
     pub includes_microphone: bool,
     pub live_preview: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_channels: Option<u16>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -252,6 +254,7 @@ pub struct MiniRecorderSnapshot {
     pub active: bool,
     pub info: Option<RecordingStartInfo>,
     pub paused: bool,
+    pub preview: Option<LiveTranscriptPreview>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

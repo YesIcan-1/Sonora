@@ -176,7 +176,12 @@ async function main() {
     check(detail.summary.title === "集成测试周会纪要", "AI title applied to summary");
     check(detail.summary.durationMs > 10000, "imported duration computed", String(detail.summary.durationMs));
     check(Array.isArray(detail.waveform) && detail.waveform.length === 96, "waveform peaks generated");
-    check(typeof detail.audioPath === "string" && detail.audioPath.endsWith("audio.wav"), "audio path present");
+    const compressed = await waitFor(async () => {
+      const current = await invoke("get_recording", { id });
+      return current.audioPath.endsWith("audio.m4a") ? current : null;
+    }, 8000, 100);
+    check(Boolean(compressed), "audio automatically saved as M4A");
+    if (compressed) detail = compressed;
     if (typeof detail.audioPath === "string" && detail.audioPath) {
       const assetUrl = internals.convertFileSrc(detail.audioPath, "asset");
       const audio = new Audio(assetUrl);
@@ -186,7 +191,7 @@ async function main() {
         audio.addEventListener("error", () => { clearTimeout(timer); resolve(false); }, { once: true });
         audio.load();
       });
-      check(audioLoaded, "asset protocol streams audio.wav into an audio element", assetUrl.slice(0, 96));
+      check(audioLoaded, "asset protocol streams saved audio into an audio element", assetUrl.slice(0, 96));
     }
   }
 
@@ -209,6 +214,8 @@ async function main() {
   check(!/https?:\/\/(?!www\.w3\.org)/.test(html.replace(/<svg[\s\S]*?<\/svg>/g, "")), "exported html has no external asset URLs");
   const htmlPath = await invoke("export_minutes", { id, format: "html", path: `${exportDir}/minutes.html` });
   const mdPath = await invoke("export_minutes", { id, format: "markdown", path: `${exportDir}/minutes.md` });
+  const wordPath = await invoke("export_minutes", { id, format: "docx", path: `${exportDir}/minutes.docx` });
+  check(wordPath.endsWith("minutes.docx"), "Word export returns the document path");
   check(htmlPath.endsWith("minutes.html") && mdPath.endsWith("minutes.md"), "export_minutes writes files", `${htmlPath} | ${mdPath}`);
 
   const renamed = await invoke("rename_recording", { id, title: "集成测试纪要" });
@@ -235,6 +242,12 @@ async function main() {
     check(typeof afterSave.summary.notice === "string" && afterSave.summary.notice.includes("转写已保存"), "save_transcript sets notice");
     await expectError(invoke("save_transcript", { id, segments: [] }), "save_transcript rejects empty transcript");
   }
+
+  const beforeDeletion = await invoke("storage_usage");
+  const afterDeletion = await invoke("delete_recording_audio", { id });
+  check(!afterDeletion.summary.hasAudio && !afterDeletion.audioPath && Boolean(afterDeletion.transcript && afterDeletion.minutes), "deleting audio retains the transcript and minutes");
+  const afterUsage = await invoke("storage_usage");
+  check(afterUsage.audioBytes < beforeDeletion.audioBytes, "storage usage reflects audio deletion");
 
   // 8. Preferences + shortcuts
   const prefs = await invoke("save_preferences", { payload: { livePreview: false, showMenuBarIcon: false, showDockIcon: false } });

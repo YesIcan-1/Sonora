@@ -7,7 +7,6 @@
     "core:default",
     "core:window:allow-start-dragging",
     "dialog:default",
-    "clipboard-manager:allow-write-text",
-    "clipboard-manager:allow-write-html"
+    "clipboard-manager:allow-write-text"
   ]
 }

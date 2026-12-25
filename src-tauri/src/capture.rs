@@ -1,12 +1,14 @@
 use crate::audio::{self, WavStreamWriter, BYTES_PER_FRAME, SAMPLE_RATE};
+use crate::mic::ChannelMixer;
 use crate::models::{
     AppResult, LiveTranscriptPreview, MeetingStatus, RecorderTick, RecordingStartInfo, SourceKind,
 };
 use crate::transcribe;
 use capture_system_or_process_audio::{
-    discover_query, request, CapabilityError, CaptureManager, CaptureTarget, Channel,
-    DefaultDeviceMode, Discovery, DiscoveryQuery, DitherMode, Format, Layout, MixerConfig,
-    OnRootExit, OutputConverterConfig, PlatformOs, ProcessScope, ReadError, SampleType, Stop,
+    converter::OutputConverter, discover_query, request, ByteOrder, CapabilityError,
+    CaptureManager, CaptureTarget, Channel, DefaultDeviceMode, Discovery, DiscoveryQuery,
+    DitherMode, Format, Layout, MixerConfig, OnRootExit, OutputConverterConfig, PlatformOs,
+    ProcessScope, ReadError, SampleType, Stop,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -139,7 +141,7 @@ pub fn detect_tencent_meeting() -> MeetingStatus {
 fn plan_targets(source: &SourceKind, include_mic: bool) -> AppResult<TargetPlan> {
     match source {
         SourceKind::Microphone => Ok(TargetPlan {
-            targets: vec![preferred_microphone_target()],
+            targets: vec![CaptureTarget::microphone(DefaultDeviceMode::Pin)],
             effective_source: SourceKind::Microphone,
             display_name: "外部音频".into(),
             includes_system_audio: false,
@@ -209,7 +211,15 @@ fn map_capture_error(err: &CapabilityError) -> String {
     }
 }
 
-fn open_manager(target: &CaptureTarget) -> AppResult<CaptureManager> {
+fn open_manager(target: &CaptureTarget, native_channels: bool) -> AppResult<CaptureManager> {
+    let request = request(vec![target.clone()]).with_mixer_config(MixerConfig {
+        silence_on_idle: true,
+        ..MixerConfig::default()
+    });
+    if native_channels {
+        // The HAL exposes the selected device's interleaved input without a library downmix.
+        return CaptureManager::open(request).map_err(|e| map_capture_error(&e));
+    }
     let mono = Format::new(
         SampleType::I16,
         capture_system_or_process_audio::ByteOrder::Little,
@@ -218,13 +228,8 @@ fn open_manager(target: &CaptureTarget) -> AppResult<CaptureManager> {
         Layout::Known(Arc::from([Channel::Mono])),
     )
     .map_err(|e| format!("无法配置音频输出格式：{e:?}"))?;
-    // Each source is opened as its own single-target capture session and mixed in software below.
-    let request = request(vec![target.clone()])
-        .with_mixer_config(MixerConfig {
-            silence_on_idle: true,
-            ..MixerConfig::default()
-        })
-        .with_output_converter(Some(OutputConverterConfig::new(mono, DitherMode::Tpdf)));
+    let request =
+        request.with_output_converter(Some(OutputConverterConfig::new(mono, DitherMode::Tpdf)));
     CaptureManager::open(request).map_err(|e| map_capture_error(&e))
 }
 
@@ -270,6 +275,7 @@ pub fn start_capture_thread(
         includes_system_audio: plan.includes_system_audio,
         includes_microphone: plan.includes_microphone,
         live_preview: live_requested,
+        input_channels: None,
     };
     let info_clone = info_for_thread.clone();
     let handle = std::thread::Builder::new()
@@ -305,34 +311,116 @@ pub fn start_capture_thread(
     })
 }
 
+struct MicrophoneInput {
+    converter: OutputConverter,
+    mixer: ChannelMixer,
+    converted: Vec<u8>,
+    interleaved: Vec<i16>,
+}
+
+impl MicrophoneInput {
+    fn new(source: &Format) -> AppResult<Self> {
+        let channels = source.channels();
+        let destination = Format::new(
+            SampleType::I16,
+            ByteOrder::Little,
+            SAMPLE_RATE,
+            channels,
+            source.layout().clone(),
+        )
+        .map_err(|e| format!("麦克风采样格式不受支持：{e:?}"))?;
+        let converter = OutputConverter::new(
+            source.clone(),
+            OutputConverterConfig::new(destination, DitherMode::None),
+            (source.rate() / 10).max(BLOCK_FRAMES as u32) as usize,
+        )
+        .map_err(|e| format!("无法初始化麦克风重采样：{e:?}"))?;
+        Ok(Self {
+            converter,
+            mixer: ChannelMixer::new(usize::from(channels)),
+            converted: Vec::new(),
+            interleaved: Vec::new(),
+        })
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> AppResult<()> {
+        self.converter
+            .convert_into(bytes, &mut self.converted)
+            .map_err(|e| format!("无法处理麦克风音频：{e:?}"))?;
+        self.interleaved.extend(pcm_samples(&self.converted));
+        Ok(())
+    }
+
+    fn finish_block(&mut self, output: &mut Vec<i16>) {
+        self.mixer.append(&self.interleaved, output);
+        self.interleaved.clear();
+    }
+}
+
+fn pcm_samples(bytes: &[u8]) -> impl Iterator<Item = i16> + '_ {
+    bytes
+        .chunks_exact(2)
+        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_capture_reader(
     mut manager: CaptureManager,
     tx: SyncSender<ReaderMessage>,
     stop: Arc<AtomicBool>,
     reader_stop: Arc<AtomicBool>,
+    native_mic: bool,
 ) -> JoinHandle<()> {
     std::thread::Builder::new()
         .name("sonora-audio-reader".into())
         .spawn(move || {
-            while !stop.load(Ordering::Relaxed) && !reader_stop.load(Ordering::Relaxed) {
-                match manager.read(BLOCK_FRAMES, Duration::from_millis(150)) {
+            let mut microphone: Option<MicrophoneInput> = None;
+            let read_frames = if native_mic {
+                manager
+                    .output_format()
+                    .map(|format| (format.rate() as usize / 10).max(1))
+                    .unwrap_or(BLOCK_FRAMES)
+            } else {
+                BLOCK_FRAMES
+            };
+            'capture: while !stop.load(Ordering::Relaxed) && !reader_stop.load(Ordering::Relaxed) {
+                match manager.read(read_frames, Duration::from_millis(150)) {
                     Ok(result) => {
                         if result.frames == 0 {
                             continue;
                         }
-                        let mut bytes: Vec<u8> = Vec::with_capacity(
-                            result.frames.min(BLOCK_FRAMES * 4) * BYTES_PER_FRAME,
-                        );
+                        let mut samples = Vec::with_capacity(BLOCK_FRAMES);
                         for chunk in &result.chunks {
-                            bytes.extend_from_slice(chunk.bytes());
+                            if native_mic {
+                                let format = chunk.block.format();
+                                if microphone
+                                    .as_ref()
+                                    .is_none_or(|input| input.converter.input_format() != format)
+                                {
+                                    if let Some(previous) = microphone.as_mut() {
+                                        previous.finish_block(&mut samples);
+                                    }
+                                    match MicrophoneInput::new(format) {
+                                        Ok(input) => microphone = Some(input),
+                                        Err(error) => {
+                                            let _ = tx.send(ReaderMessage::Error(error));
+                                            break 'capture;
+                                        }
+                                    }
+                                }
+                                if let Err(error) = microphone.as_mut().unwrap().push(chunk.bytes())
+                                {
+                                    let _ = tx.send(ReaderMessage::Error(error));
+                                    break 'capture;
+                                }
+                            } else {
+                                samples.extend(pcm_samples(chunk.bytes()));
+                            }
                         }
-                        let aligned = bytes.len() - (bytes.len() % BYTES_PER_FRAME);
-                        let samples: Vec<i16> = bytes[..aligned]
-                            .chunks_exact(2)
-                            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
-                            .collect();
-                        if tx.send(ReaderMessage::Block(samples)).is_err() {
+                        if let Some(input) = microphone.as_mut() {
+                            input.finish_block(&mut samples);
+                        }
+                        if !samples.is_empty() && tx.send(ReaderMessage::Block(samples)).is_err() {
                             break;
                         }
                     }
@@ -357,7 +445,7 @@ fn spawn_capture_reader(
 fn run_capture_loop(
     app: AppHandle,
     plan: TargetPlan,
-    info: RecordingStartInfo,
+    mut info: RecordingStartInfo,
     wav_path: PathBuf,
     live_model_path: Option<transcribe::LocalModel>,
     language: String,
@@ -372,7 +460,7 @@ fn run_capture_loop(
     // (ServerUnavailable), so internal audio and microphone are read separately and mixed here.
     let mut managers: Vec<CaptureManager> = Vec::with_capacity(plan.targets.len());
     for target in &plan.targets {
-        match open_manager(target) {
+        match open_manager(target, plan.enhance_microphone) {
             Ok(manager) => managers.push(manager),
             Err(err) => {
                 for mut opened in managers {
@@ -394,7 +482,9 @@ fn run_capture_loop(
             .output_format()
             .cloned()
             .ok_or_else(|| "录音会话没有可用的输出格式。".to_string())?;
-        if format.rate() != SAMPLE_RATE
+        if plan.enhance_microphone {
+            info.input_channels = Some(format.channels());
+        } else if format.rate() != SAMPLE_RATE
             || format.channels() != 1
             || format.sample() != SampleType::I16
         {
@@ -452,7 +542,7 @@ fn run_capture_loop(
                             }
                             preview.accept(&message.0, &abort_live, |update| {
                                 if !abort_live.load(Ordering::Relaxed) {
-                                    let _ = app_live.emit("recording:live", update);
+                                    crate::mini::emit_preview(&app_live, update);
                                 }
                             });
                         }
@@ -468,7 +558,13 @@ fn run_capture_loop(
     let mut receivers: Vec<mpsc::Receiver<ReaderMessage>> = Vec::new();
     for manager in managers.drain(..) {
         let (tx, rx) = mpsc::sync_channel::<ReaderMessage>(8);
-        let handle = spawn_capture_reader(manager, tx, stop.clone(), reader_stop.clone());
+        let handle = spawn_capture_reader(
+            manager,
+            tx,
+            stop.clone(),
+            reader_stop.clone(),
+            plan.enhance_microphone,
+        );
         readers.push(handle);
         receivers.push(rx);
     }
@@ -647,9 +743,9 @@ fn run_whisper_preview(
                 Ok(text) => {
                     let text = text.trim().to_string();
                     if !text.is_empty() && !abort.load(Ordering::Relaxed) {
-                        let _ = app.emit(
-                            "recording:live",
-                            &LiveTranscriptPreview {
+                        crate::mini::emit_preview(
+                            &app,
+                            LiveTranscriptPreview {
                                 start_ms,
                                 end_ms,
                                 text,
@@ -672,6 +768,34 @@ fn run_whisper_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_multichannel_capture_resamples_and_reaches_the_live_channel() {
+        let source = Format::new(
+            SampleType::F32,
+            ByteOrder::Little,
+            48_000,
+            3,
+            Layout::Unknown,
+        )
+        .unwrap();
+        let mut input = MicrophoneInput::new(&source).unwrap();
+        let data: Vec<u8> = (0..4800)
+            .flat_map(|frame| {
+                let signal = (frame as f32 * 0.054).sin() * 0.16;
+                [0.0f32, 0.0f32, signal]
+                    .into_iter()
+                    .flat_map(f32::to_le_bytes)
+            })
+            .collect();
+        let mut output = Vec::new();
+        for packet in data.chunks(600 * source.bytes_per_frame()) {
+            input.push(packet).unwrap();
+        }
+        input.finish_block(&mut output);
+        assert!((1500..=1600).contains(&output.len()));
+        assert!(output.iter().any(|&sample| sample > 4000));
+    }
 
     #[test]
     fn microphone_plan_uses_only_microphone() {

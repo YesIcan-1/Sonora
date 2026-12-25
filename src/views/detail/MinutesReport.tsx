@@ -33,10 +33,10 @@ function ReportWave() {
   );
 }
 
-function TimestampButton({ value, onSeek }: { value?: string | null; onSeek: (ms: number) => void }) {
+function TimestampButton({ value, onSeek }: { value?: string | null; onSeek?: (ms: number) => void }) {
   if (!value || !value.trim()) return null;
   const ms = parseTimestampMs(value);
-  if (ms === null) return <span className="ts-chip is-static">{value}</span>;
+  if (ms === null || !onSeek) return <span className="ts-chip is-static">{value}</span>;
   return (
     <button
       type="button"
@@ -68,7 +68,7 @@ export default function MinutesReport({
   templates: MinutesTemplateInfo[];
   togglingIds: Set<string>;
   onToggleAction: (id: string, done: boolean) => void;
-  onSeek: (ms: number) => void;
+  onSeek?: (ms: number) => void;
   onRegenerate: () => void;
   onExportHtml: () => void;
   regenerating: boolean;

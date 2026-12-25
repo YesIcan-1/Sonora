@@ -297,3 +297,19 @@ button:focus-visible {
     color: #E3E5EA;
   }
 }
+
+.mini-preview {
+  margin: 4px 0 0;
+  padding: 5px 14px;
+  min-height: 28px;
+  border-radius: 14px;
+  background: #242424;
+  color: #fff;
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}

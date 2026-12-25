@@ -981,6 +981,29 @@ export const demoApi = {
     schedulePipeline(id, "retranscribe", { templateId: detail.minutes?.templateId, preserveTitle: true, forceSummarize: Boolean(detail.minutes) });
   },
 
+  async deleteRecordingAudio(id: string): Promise<RecordingDetail> {
+    const detail = state.details[id];
+    if (!detail) throw new Error("录音不存在或已被删除。");
+    detail.summary.hasAudio = false;
+    detail.summary.updatedAt = new Date().toISOString();
+    state.recordings[id] = detail.summary;
+    detail.audioPath = "";
+    emit("recording:updated", detail.summary);
+    return detail;
+  },
+
+  async storageUsage() {
+    const modelBytes = MODEL_CATALOG.filter((model) => state.modelsInstalled[model.id])
+      .reduce((total, model) => total + model.sizeMb * 1024 * 1024, 0);
+    const audioBytes = Object.values(state.recordings).filter((record) => record.hasAudio)
+      .reduce((total, record) => total + Math.round(record.durationMs * 4), 0);
+    return { totalBytes: modelBytes + audioBytes, modelBytes, audioBytes };
+  },
+
+  async hasSavedKey(providerId: string, cloud: boolean) {
+    return Boolean((cloud ? state.cloudKeys : state.agentKeys)[providerId]);
+  },
+
   async renderMinutes(id: string, format: ExportFormat): Promise<string> {
     const detail = state.details[id];
     if (!detail?.minutes) throw new Error("还没有生成纪要，先生成后再导出。");
@@ -988,6 +1011,7 @@ export const demoApi = {
   },
 
   async exportMinutesFile(id: string, format: ExportFormat, defaultName: string): Promise<ExportResult | null> {
+    if (format === "docx") throw new Error("请在声笺桌面应用中导出Word。");
     const detail = state.details[id];
     if (!detail?.minutes) throw new Error("还没有生成纪要，先生成后再导出。");
     const content = format === "html" ? buildDemoHtml(detail.minutes, detail.summary) : buildDemoMarkdown(detail.minutes, detail.summary);

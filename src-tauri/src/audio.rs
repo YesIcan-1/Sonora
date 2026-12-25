@@ -339,6 +339,69 @@ fn is_target_wav(path: &Path) -> bool {
     }
 }
 
+/// Compresses an app-owned WAV and replaces it only after checking the encoded audio.
+pub fn compress_wav(input: &Path, output: &Path) -> AppResult<bool> {
+    let parent = output.parent().ok_or("缺少录音目录。")?;
+    let staging = tempfile::tempdir_in(parent).map_err(|e| format!("无法创建压缩目录：{e}"))?;
+    let encoded = staging.path().join("audio.m4a");
+    #[cfg(target_os = "macos")]
+    let encoder = Command::new("/usr/bin/afconvert")
+        .args(["-f", "m4af", "-d", "aac@16000", "-b", "32000", "-q", "127"])
+        .arg(input)
+        .arg(&encoded)
+        .output();
+    #[cfg(not(target_os = "macos"))]
+    let encoder = Command::new("ffmpeg")
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(input)
+        .args([
+            "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "32k",
+        ])
+        .arg(&encoded)
+        .output();
+    let encoder = encoder.map_err(|e| format!("无法启动音频压缩：{e}"))?;
+    if !encoder.status.success() {
+        return Err(format!(
+            "压缩音频失败：{}",
+            String::from_utf8_lossy(&encoder.stderr).trim()
+        ));
+    }
+    let original_size = fs::metadata(input).map_err(|e| e.to_string())?.len();
+    let compressed_size = fs::metadata(&encoded).map_err(|e| e.to_string())?.len();
+    if compressed_size >= original_size {
+        return Ok(false);
+    }
+    let original_duration = wav_duration_ms(input)?;
+    let duration = normalize_audio_file(&encoded, &staging.path().join("check.wav"))?;
+    if duration == 0 || original_duration.abs_diff(duration) > 250 {
+        return Err("压缩后的音频时长与原文件不一致。".into());
+    }
+    fs::rename(&encoded, output).map_err(|e| format!("无法保存压缩音频：{e}"))?;
+    fs::remove_file(input).map_err(|e| format!("压缩已完成，原文件暂未移除：{e}"))?;
+    Ok(true)
+}
+
+pub struct TranscriptionWav {
+    pub path: std::path::PathBuf,
+    _temporary: Option<tempfile::TempDir>,
+}
+
+pub fn transcription_wav(input: std::path::PathBuf) -> AppResult<TranscriptionWav> {
+    if input.extension().is_some_and(|ext| ext == "wav") {
+        return Ok(TranscriptionWav {
+            path: input,
+            _temporary: None,
+        });
+    }
+    let temporary = tempfile::tempdir().map_err(|e| format!("无法创建转写临时目录：{e}"))?;
+    let path = temporary.path().join("audio.wav");
+    normalize_audio_file(&input, &path)?;
+    Ok(TranscriptionWav {
+        path,
+        _temporary: Some(temporary),
+    })
+}
+
 /// Converts any supported audio/video file into 16 kHz mono PCM16 WAV.
 /// Prefers ffmpeg when installed; falls back to macOS's built-in afconvert.
 pub fn normalize_audio_file(input: &Path, output: &Path) -> AppResult<u64> {
@@ -425,6 +488,41 @@ mod tests {
 
     fn temp_path(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("sonora-audio-{name}-{}.wav", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    #[ignore = "requires a local speech WAV and the system AAC codec"]
+    fn compresses_and_decodes_speech_without_retaining_the_wav() {
+        let source = std::path::PathBuf::from(std::env::var_os("SONORA_TEST_AUDIO_WAV").unwrap());
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("audio.wav");
+        let compressed = directory.path().join("audio.m4a");
+        let duration = normalize_audio_file(&source, &original).unwrap();
+        let original_size = fs::metadata(&original).unwrap().len();
+        assert!(compress_wav(&original, &compressed).unwrap());
+        assert!(!original.exists());
+        let compressed_size = fs::metadata(&compressed).unwrap().len();
+        assert!(compressed_size < original_size / 3);
+        let decoded = transcription_wav(compressed).unwrap();
+        assert!(wav_duration_ms(&decoded.path).unwrap().abs_diff(duration) <= 250);
+        assert!(!is_silent(&read_wav_mono_16k(&decoded.path).unwrap()));
+        if let Some(model) = std::env::var_os("SONORA_TEST_AUDIO_MODEL") {
+            let model = std::path::PathBuf::from(model);
+            let transcript = crate::sensevoice::transcribe(
+                &model,
+                &decoded.path,
+                "zh",
+                "SenseVoice Small",
+                |_| {},
+            )
+            .unwrap();
+            assert!(!transcript.text.is_empty());
+            eprintln!("Compressed speech transcription: {}", transcript.text);
+        }
+        eprintln!("AAC storage: {original_size} to {compressed_size} bytes");
+        let temporary = decoded.path.clone();
+        drop(decoded);
+        assert!(!temporary.exists());
     }
 
     #[test]

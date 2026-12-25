@@ -151,6 +151,7 @@ pub async fn start_recording(
     let session_id = Uuid::new_v4().to_string();
     let record_dir = state.store.ensure_record_dir(&recording_id)?;
     let wav_path = record_dir.join("audio.wav");
+    crate::mini::clear_preview(&state);
     let requested_source = source.clone();
     let app_for_start = app.clone();
     let id_for_start = recording_id.clone();
@@ -339,11 +340,13 @@ pub fn mini_snapshot(state: State<'_, Arc<AppState>>) -> MiniRecorderSnapshot {
             active: true,
             info: Some(active.info.clone()),
             paused: active.controls.paused.load(Ordering::Relaxed),
+            preview: crate::mini::latest_preview(&state),
         },
         None => MiniRecorderSnapshot {
             active: false,
             info: None,
             paused: false,
+            preview: None,
         },
     }
 }
@@ -479,10 +482,13 @@ async fn make_detail(state: &AppState, id: &str) -> AppResult<RecordingDetail> {
         .ok_or_else(|| "录音不存在或已被删除。".to_string())?;
     let transcript = state.store.load_transcript(id);
     let minutes_doc = state.store.load_minutes(id);
-    let audio_path = state.store.audio_path(id);
+    let audio_path = state.store.stored_audio_path(id);
+    let mut summary = summary;
+    summary.has_audio = audio_path.is_some();
+    let wav_path = state.store.audio_path(id);
     let mut waveform = state.store.load_waveform(id);
-    if waveform.is_empty() && audio_path.is_file() {
-        let wav = audio_path.clone();
+    if waveform.is_empty() && wav_path.is_file() {
+        let wav = wav_path;
         waveform = tauri::async_runtime::spawn_blocking(move || {
             audio::compute_waveform_peaks(&wav, 96).unwrap_or_default()
         })
@@ -501,7 +507,9 @@ async fn make_detail(state: &AppState, id: &str) -> AppResult<RecordingDetail> {
         summary,
         transcript,
         minutes: minutes_doc,
-        audio_path: audio_path.to_string_lossy().to_string(),
+        audio_path: audio_path
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
         waveform,
         recommended_template,
     })
@@ -536,6 +544,91 @@ pub async fn delete_recording(
         .remove(&id);
     let _ = app.emit("recording:deleted", &id);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_recording_audio(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> AppResult<RecordingDetail> {
+    ensure_not_busy(&state, &id)?;
+    let _permit = state
+        .pipeline_sem
+        .acquire()
+        .await
+        .map_err(|e| e.to_string())?;
+    ensure_not_busy(&state, &id)?;
+    state.store.remove_audio(&id)?;
+    let has_audio = state.store.stored_audio_path(&id).is_some();
+    if let Some(updated) = state
+        .store
+        .update(&id, |summary| summary.has_audio = has_audio)?
+    {
+        let _ = app.emit("recording:updated", &updated);
+    }
+    make_detail(&state, &id).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageUsage {
+    total_bytes: u64,
+    audio_bytes: u64,
+    model_bytes: u64,
+}
+
+#[tauri::command]
+pub async fn storage_usage(state: State<'_, Arc<AppState>>) -> AppResult<StorageUsage> {
+    let root = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        fn total(path: &Path, include_file: &impl Fn(&Path) -> bool) -> u64 {
+            let Ok(meta) = std::fs::symlink_metadata(path) else {
+                return 0;
+            };
+            if meta.is_file() {
+                return if include_file(path) { meta.len() } else { 0 };
+            }
+            if !meta.is_dir() {
+                return 0;
+            }
+            std::fs::read_dir(path)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| total(&entry.path(), include_file))
+                .fold(0, u64::saturating_add)
+        }
+        Ok(StorageUsage {
+            total_bytes: total(&root, &|_| true),
+            audio_bytes: total(&root.join("library"), &|path| {
+                path.file_name()
+                    .is_some_and(|name| name == "audio.wav" || name == "audio.m4a")
+            }),
+            model_bytes: total(&root.join("models"), &|_| true),
+        })
+    })
+    .await
+    .map_err(|e| format!("统计存储占用失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn has_saved_key(
+    state: State<'_, Arc<AppState>>,
+    provider_id: String,
+    cloud: bool,
+) -> AppResult<bool> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let key = if cloud {
+            stt_secret_key(&provider_id)
+        } else {
+            agent_secret_key(&provider_id)
+        };
+        state.secrets.get(&key).is_some()
+    })
+    .await
+    .map_err(|e| format!("读取密钥状态失败：{e}"))
 }
 
 #[tauri::command]
@@ -709,7 +802,7 @@ pub async fn transcribe_recording(
 ) -> AppResult<()> {
     let state = state.inner().clone();
     ensure_not_busy(&state, &id)?;
-    if !state.store.audio_path(&id).is_file() {
+    if state.store.stored_audio_path(&id).is_none() {
         return Err("找不到音频文件，无法重新转写。".into());
     }
     state.store.update(&id, |summary| {
@@ -762,12 +855,28 @@ pub fn export_minutes(
     format: String,
     path: String,
 ) -> AppResult<String> {
-    let (content, _) = render_minutes_content(&state, &id, &format)?;
-    let target = PathBuf::from(path.trim());
+    let mut target = PathBuf::from(path.trim());
     if target.as_os_str().is_empty() {
         return Err("请选择导出位置。".into());
     }
-    export::write_export(&target, &content)?;
+    if format == "docx" {
+        let summary = state.store.get(&id).ok_or("录音不存在或已被删除。")?;
+        let doc = state
+            .store
+            .load_minutes(&id)
+            .ok_or("还没有生成纪要，先生成后再导出。")?;
+        if !target
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
+        {
+            target.set_extension("docx");
+        }
+        let bytes = crate::word::render(&doc, &summary.title)?;
+        export::write_export_bytes(&target, &bytes)?;
+    } else {
+        let (content, _) = render_minutes_content(&state, &id, &format)?;
+        export::write_export(&target, &content)?;
+    }
     Ok(target.to_string_lossy().to_string())
 }
 

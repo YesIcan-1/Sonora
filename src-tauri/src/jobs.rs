@@ -238,12 +238,53 @@ async fn run_job_inner(
 }
 
 fn ensure_audio(state: &AppState, id: &str) -> AppResult<()> {
-    let audio_path = state.store.audio_path(id);
-    if audio_path.is_file() {
+    if state.store.stored_audio_path(id).is_some() {
         Ok(())
     } else {
         Err("找不到这段录音的音频文件，可能已被移动或删除。".into())
     }
+}
+
+/// Upgrade already-transcribed WAV recordings in the background.
+pub fn compact_saved_audio(app: AppHandle, state: Arc<AppState>) {
+    tauri::async_runtime::spawn(async move {
+        for record in state.store.list() {
+            if !state.store.audio_path(&record.id).is_file() {
+                continue;
+            }
+            let Ok(_permit) = state.pipeline_sem.acquire().await else {
+                return;
+            };
+            let ready = state
+                .store
+                .get(&record.id)
+                .is_some_and(|record| !record.status.is_busy());
+            let has_transcript = state
+                .store
+                .load_transcript(&record.id)
+                .is_some_and(|t| !t.text.trim().is_empty() && !t.segments.is_empty());
+            if ready && has_transcript && !state.is_cancelled(&record.id) {
+                match compact_recording(&state, &record.id).await {
+                    Ok(true) => {
+                        let _ = update_and_emit(&app, &state, &record.id, |_| {});
+                    }
+                    Ok(false) => {}
+                    Err(err) => eprintln!("[sonora] 历史音频压缩未完成：{err}"),
+                }
+            }
+        }
+    });
+}
+
+async fn compact_recording(state: &AppState, id: &str) -> AppResult<bool> {
+    let input = state.store.audio_path(id);
+    if !input.is_file() {
+        return Ok(false);
+    }
+    let output = state.store.compressed_audio_path(id);
+    tauri::async_runtime::spawn_blocking(move || audio::compress_wav(&input, &output))
+        .await
+        .map_err(|e| format!("压缩任务异常终止：{e}"))?
 }
 
 async fn prepare_import(
@@ -338,6 +379,13 @@ async fn run_transcription(
         true,
         None,
     );
+    let stored = state
+        .store
+        .stored_audio_path(id)
+        .ok_or("找不到音频文件。")?;
+    let decoded = tauri::async_runtime::spawn_blocking(move || audio::transcription_wav(stored))
+        .await
+        .map_err(|e| format!("音频解码任务异常终止：{e}"))??;
     let transcript = match settings.transcription.engine {
         TranscriptionEngineKind::Local => {
             let model = transcribe::resolve_local_model(settings, &state.store.models_dir())
@@ -346,7 +394,7 @@ async fn run_transcription(
                         .to_string()
                 })?;
             let engine_label = transcribe::local_model_label(&settings.transcription);
-            let wav_path = state.store.audio_path(id);
+            let wav_path = decoded.path.clone();
             let language = settings.transcription.language.clone();
             let progress_bridge = Arc::new(LocalProgress {
                 app: app.clone(),
@@ -409,10 +457,10 @@ async fn run_transcription(
                     None,
                 );
             });
-            let wav_path = engine_state.store.audio_path(id);
+            let wav_path = &decoded.path;
             transcribe::transcribe_cloud(
                 &engine_state.http,
-                &wav_path,
+                wav_path,
                 &engine_state.settings_snapshot().transcription,
                 &engine_state.secrets,
                 Some(progress),
@@ -427,6 +475,21 @@ async fn run_transcription(
         return Err("没有识别到清晰的语音。请检查录音音量或输入来源后重试。".into());
     }
     state.store.save_transcript(id, &transcript)?;
+    if state.store.audio_path(id).is_file() && !state.is_cancelled(id) {
+        emit_progress(
+            app,
+            state,
+            id,
+            "transcribing",
+            0.62,
+            "正在压缩已转写的音频…",
+            true,
+            None,
+        );
+        if let Err(err) = compact_recording(state, id).await {
+            eprintln!("[sonora] 音频压缩未完成：{err}");
+        }
+    }
     let words = transcript.word_count();
     let _ = update_and_emit(app, state, id, |summary| {
         summary.word_count = words;

@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { writeHtml, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { demoApi } from "./demo";
 import type {
@@ -19,6 +19,7 @@ import type {
   SaveShortcutsPayload,
   SaveTranscriptionPayload,
   SourceKind,
+  StorageUsage,
   TestResult,
   TranscriptSegment,
 } from "./types";
@@ -35,6 +36,9 @@ export interface BackendApi {
   importAudio(paths: string[]): Promise<string[]>;
   getRecording(id: string): Promise<RecordingDetail>;
   deleteRecording(id: string): Promise<void>;
+  deleteRecordingAudio(id: string): Promise<RecordingDetail>;
+  storageUsage(): Promise<StorageUsage>;
+  hasSavedKey(providerId: string, cloud: boolean): Promise<boolean>;
   renameRecording(id: string, title: string): Promise<RecordingSummary>;
   setActionDone(id: string, actionId: string, done: boolean): Promise<import("./types").MinutesDocument>;
   saveTranscript(id: string, segments: TranscriptSegment[]): Promise<RecordingDetail>;
@@ -60,7 +64,6 @@ export interface BackendApi {
   pickAudioFiles(): Promise<string[]>;
   pickModelFile(): Promise<string | null>;
   copyText(text: string): Promise<void>;
-  copyRichText(html: string, text: string): Promise<void>;
 }
 
 const AUDIO_EXTENSIONS = [
@@ -130,6 +133,9 @@ const tauriApi: BackendApi = {
   importAudio: (paths) => invoke<string[]>("import_audio", { paths }),
   getRecording: (id) => invoke<RecordingDetail>("get_recording", { id }),
   deleteRecording: (id) => invoke<void>("delete_recording", { id }),
+  deleteRecordingAudio: (id) => invoke<RecordingDetail>("delete_recording_audio", { id }),
+  storageUsage: () => invoke<StorageUsage>("storage_usage"),
+  hasSavedKey: (providerId, cloud) => invoke<boolean>("has_saved_key", { providerId, cloud }),
   renameRecording: (id, title) => invoke<RecordingSummary>("rename_recording", { id, title }),
   setActionDone: (id, actionId, done) =>
     invoke<import("./types").MinutesDocument>("set_action_done", { id, actionId, done }),
@@ -141,13 +147,15 @@ const tauriApi: BackendApi = {
   transcribeRecording: (id) => invoke<void>("transcribe_recording", { id }),
   renderMinutes: (id, format) => invoke<string>("render_minutes", { id, format }),
   exportMinutesFile: async (id, format, defaultName) => {
-    const ext = format === "html" ? "html" : "md";
+    const options = {
+      html: { title: "导出纪要网页", name: "网页", ext: "html" },
+      markdown: { title: "导出 Markdown", name: "Markdown", ext: "md" },
+      docx: { title: "导出Word", name: "Word 文档", ext: "docx" },
+    }[format];
     const path = await saveDialog({
-      title: format === "html" ? "导出纪要网页" : "导出 Markdown",
-      defaultPath: `${defaultName}.${ext}`,
-      filters: [format === "html"
-        ? { name: "网页", extensions: ["html"] }
-        : { name: "Markdown", extensions: ["md"] }],
+      title: options.title,
+      defaultPath: `${defaultName}.${options.ext}`,
+      filters: [{ name: options.name, extensions: [options.ext] }],
     });
     if (!path) return null;
     const exported = await invoke<string>("export_minutes", { id, format, path });
@@ -194,7 +202,6 @@ const tauriApi: BackendApi = {
     return Array.isArray(selected) ? selected[0] ?? null : selected;
   },
   copyText: (text) => writeText(text),
-  copyRichText: (html, text) => writeHtml(html, text),
 };
 
 const demoBridge: BackendApi = {
@@ -209,6 +216,9 @@ const demoBridge: BackendApi = {
   importAudio: (paths) => demoApi.importAudio(paths),
   getRecording: (id) => demoApi.getRecording(id),
   deleteRecording: (id) => demoApi.deleteRecording(id),
+  deleteRecordingAudio: (id) => demoApi.deleteRecordingAudio(id),
+  storageUsage: () => demoApi.storageUsage(),
+  hasSavedKey: (providerId, cloud) => demoApi.hasSavedKey(providerId, cloud),
   renameRecording: (id, title) => demoApi.renameRecording(id, title),
   setActionDone: (id, actionId, done) => demoApi.setActionDone(id, actionId, done),
   saveTranscript: (id, segments) => demoApi.saveTranscript(id, segments),
@@ -241,16 +251,7 @@ const demoBridge: BackendApi = {
     return files[0]?.name ?? null;
   },
   copyText: (text) => fallbackCopy(text),
-  copyRichText: async (html, text) => {
-    try {
-      await navigator.clipboard.write([new ClipboardItem({
-        "text/html": new Blob([html], { type: "text/html" }),
-        "text/plain": new Blob([text], { type: "text/plain" }),
-      })]);
-    } catch {
-      await fallbackCopy(text);
-    }
-  },
+
 };
 
 export const api: BackendApi = isTauri ? tauriApi : demoBridge;

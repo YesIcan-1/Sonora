@@ -1,12 +1,14 @@
+use crate::models::LiveTranscriptPreview;
 use crate::state::AppState;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const MINI_LABEL: &str = "recorder-mini";
 const MINI_WIDTH: f64 = 368.0;
 const MINI_HEIGHT: f64 = 68.0;
+const PREVIEW_HEIGHT: f64 = 116.0;
 const EDGE_MARGIN_X: f64 = 14.0;
 const EDGE_MARGIN_Y: f64 = 12.0;
 const POLL_INTERVAL: Duration = Duration::from_millis(140);
@@ -30,11 +32,36 @@ fn top_right_position(
     (x, top + EDGE_MARGIN_Y)
 }
 
-fn should_show_mini(active: bool, minimized: bool, visible: bool) -> bool {
-    active && (minimized || !visible)
+fn should_show_mini(active: bool, minimized: bool, visible: bool, focused: bool) -> bool {
+    active && (minimized || !visible || !focused)
 }
 
-fn create_mini_window(app: &AppHandle, main: &tauri::WebviewWindow) -> Result<(), String> {
+pub fn clear_preview(state: &AppState) {
+    *state.mini_preview.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+pub fn latest_preview(state: &AppState) -> Option<LiveTranscriptPreview> {
+    state
+        .mini_preview
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+pub fn emit_preview(app: &AppHandle, update: LiveTranscriptPreview) {
+    if !update.text.is_empty() {
+        if let Some(state) = app.try_state::<Arc<AppState>>() {
+            *state.mini_preview.lock().unwrap_or_else(|e| e.into_inner()) = Some(update.clone());
+        }
+    }
+    let _ = app.emit("recording:live", update);
+}
+
+fn create_mini_window(
+    app: &AppHandle,
+    main: &tauri::WebviewWindow,
+    preview: bool,
+) -> Result<(), String> {
     let monitor = main
         .current_monitor()
         .ok()
@@ -56,7 +83,10 @@ fn create_mini_window(app: &AppHandle, main: &tauri::WebviewWindow) -> Result<()
     };
     let mini = WebviewWindowBuilder::new(app, MINI_LABEL, WebviewUrl::App("mini.html".into()))
         .title("声笺 · 录音状态")
-        .inner_size(MINI_WIDTH, MINI_HEIGHT)
+        .inner_size(
+            MINI_WIDTH,
+            if preview { PREVIEW_HEIGHT } else { MINI_HEIGHT },
+        )
         .position(x, y)
         .resizable(false)
         .maximizable(false)
@@ -79,7 +109,7 @@ fn create_mini_window(app: &AppHandle, main: &tauri::WebviewWindow) -> Result<()
 
 /// Watches the main window and recorder state, showing a small always-on-top recording
 /// status window at the top-right of the screen whenever recording is active while the
-/// main window is minimized or hidden. The window is destroyed as soon as it is not needed.
+/// main window loses focus, is minimized or is hidden. The window is destroyed as soon as it is not needed.
 pub fn spawn_monitor(app: AppHandle, state: Arc<AppState>) {
     MONITOR_STOP.store(false, Ordering::Relaxed);
     let spawn_result = std::thread::Builder::new()
@@ -88,18 +118,20 @@ pub fn spawn_monitor(app: AppHandle, state: Arc<AppState>) {
             if MONITOR_STOP.load(Ordering::Relaxed) {
                 break;
             }
-            let active = state
+            let session = state
                 .recorder
                 .lock()
-                .map(|guard| guard.is_some())
-                .unwrap_or(false);
+                .ok()
+                .and_then(|guard| guard.as_ref().map(|recording| recording.info.live_preview));
             if let Some(main) = app.get_webview_window("main") {
                 let minimized = main.is_minimized().unwrap_or(false);
                 let visible = main.is_visible().unwrap_or(false);
-                let show = should_show_mini(active, minimized, visible);
+                let focused = main.is_focused().unwrap_or(true);
+                let show = should_show_mini(session.is_some(), minimized, visible, focused);
                 if show {
                     if app.get_webview_window(MINI_LABEL).is_none() {
-                        if let Err(err) = create_mini_window(&app, &main) {
+                        if let Err(err) = create_mini_window(&app, &main, session.unwrap_or(false))
+                        {
                             eprintln!("[sonora] {err}");
                         }
                     }
@@ -142,12 +174,13 @@ mod tests {
     }
 
     #[test]
-    fn mini_window_shows_only_when_recording_and_main_is_minimized_or_hidden() {
-        assert!(should_show_mini(true, true, true));
-        assert!(should_show_mini(true, false, false));
-        assert!(should_show_mini(true, true, false));
-        assert!(!should_show_mini(false, true, true));
-        assert!(!should_show_mini(false, false, false));
-        assert!(!should_show_mini(true, false, true));
+    fn mini_window_tracks_focus_and_visibility_only_during_recording() {
+        assert!(should_show_mini(true, true, true, true));
+        assert!(should_show_mini(true, false, false, true));
+        assert!(should_show_mini(true, true, false, false));
+        assert!(!should_show_mini(false, true, true, false));
+        assert!(!should_show_mini(false, false, false, false));
+        assert!(should_show_mini(true, false, true, false));
+        assert!(!should_show_mini(true, false, true, true));
     }
 }
